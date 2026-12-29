@@ -1,6 +1,5 @@
 package com.astrom.dinnerihno.mapper;
 
-import com.astrom.dinnerihno.image.Image;
 import com.astrom.dinnerihno.image.ImageDTO;
 import com.astrom.dinnerihno.ingredient.Ingredient;
 import com.astrom.dinnerihno.ingredient.IngredientCreateDTO;
@@ -11,7 +10,6 @@ import com.astrom.dinnerihno.recipe.RecipeDTO;
 import com.astrom.dinnerihno.shoppinglistitem.ShoppingListItem;
 import com.astrom.dinnerihno.shoppinglistitem.ShoppingListItemCreateDTO;
 import com.astrom.dinnerihno.shoppinglistitem.ShoppingListItemDTO;
-import com.astrom.dinnerihno.user.CreateUserDTO;
 import com.astrom.dinnerihno.user.User;
 import com.astrom.dinnerihno.user.UserDTO;
 import com.astrom.dinnerihno.user.UserRole;
@@ -96,15 +94,6 @@ public class DtoMapper {
                 .toList();
 
         recipe.setIngredients(ingredients);
-
-        // Bild (om DTO innehåller en)
-        if (dto.getImage() != null) {
-            Image image = new Image();
-            image.setUrl(dto.getImage().getUrl());
-            image.setRecipe(recipe); // <-- Viktigt vid OneToOne
-
-            recipe.setImage(image); // ✅ Sätt bilden
-        }
 
         return recipe;
     }

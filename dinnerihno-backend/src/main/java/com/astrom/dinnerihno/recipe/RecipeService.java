@@ -1,17 +1,17 @@
 package com.astrom.dinnerihno.recipe;
 
+import com.astrom.dinnerihno.image.CloudinaryDeletion;
 import com.astrom.dinnerihno.image.Image;
-import com.astrom.dinnerihno.image.ImageRepository;
 import com.astrom.dinnerihno.mapper.DtoMapper;
 import com.astrom.dinnerihno.user.User;
 import com.astrom.dinnerihno.user.UserRepository;
 import com.cloudinary.Cloudinary;
+import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -19,14 +19,13 @@ public class RecipeService {
 
     private final RecipeRepository recipeRepository;
     private final UserRepository userRepository;
-    private final ImageRepository imageRepository;
     private final DtoMapper dtoMapper;
     private final Cloudinary cloudinary;
 
-    public RecipeDTO createRecipe(RecipeCreateDTO dto, String username) {
-        // hämta användaren från DB baserat på inloggad email
-        User createdBy = userRepository.findByUsernameIgnoreCase(username)
-                .orElseThrow(() -> new IllegalArgumentException("User not found: " + username));
+    public RecipeDTO createRecipe(RecipeCreateDTO dto, Long userId) {
+        // hämta användaren från DB baserat på inloggad användares id
+        User createdBy = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
 
         // konvertera till entity
         Recipe recipe = dtoMapper.toRecipeEntity(dto, createdBy);
@@ -44,8 +43,8 @@ public class RecipeService {
                 .toList();
     }
 
-    public List<RecipeDTO> getUserRecipes(String username) {
-        User user = userRepository.findByUsernameIgnoreCase(username)
+    public List<RecipeDTO> getUserRecipes(Long userId) {
+        User user = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
         return recipeRepository.findByCreatedBy(user).stream()
@@ -53,13 +52,19 @@ public class RecipeService {
                 .toList();
     }
 
-    public RecipeDTO updateRecipe(Long recipeId, RecipeCreateDTO dto, String username) {
+    private Recipe getOwnedRecipe(Long recipeId, Long userId) {
         Recipe recipe = recipeRepository.findById(recipeId)
                 .orElseThrow(() -> new RuntimeException("Recipe not found"));
 
-        if (!recipe.getCreatedBy().getUsername().equals(username)) {
-            throw new RuntimeException("You can only update your own recipes");
+        User owner = recipe.getCreatedBy();
+        if (userId == null || owner == null || !userId.equals(owner.getId())) {
+            throw new AccessDeniedException("You can only manage your own recipes");
         }
+        return recipe;
+    }
+
+    public RecipeDTO updateRecipe(Long recipeId, RecipeCreateDTO dto, Long userId) {
+        Recipe recipe = getOwnedRecipe(recipeId, userId);
 
         recipe.setName(dto.getName());
         recipe.setDescription(dto.getDescription());
@@ -74,27 +79,16 @@ public class RecipeService {
         return dtoMapper.toRecipeDto(saved);
     }
 
-    public void deleteRecipe(Long recipeId, String username) {
-        Recipe recipe = recipeRepository.findById(recipeId)
-                .orElseThrow(() -> new RuntimeException("Recipe not found"));
-
-        if (!recipe.getCreatedBy().getUsername().equals(username)) {
-            throw new RuntimeException("You can only delete your own recipes");
-        }
-
-        // Radera bild från Cloudinary om det finns en
+    @Transactional
+    public void deleteRecipe(Long recipeId, Long userId) {
+        Recipe recipe = getOwnedRecipe(recipeId, userId);
         Image image = recipe.getImage();
-        if (image != null) {
-            try {
-                cloudinary.uploader().destroy(image.getPublicId(), Map.of());
-            } catch (IOException e) {
-                System.err.println("Kunde inte ta bort bild från Cloudinary: " + image.getPublicId());
-            }
-            // Om du vill radera bilden från DB separat:
-            imageRepository.delete(image);
-        }
+        String publicId = image == null ? null : image.getPublicId();
 
+        // Kaskaden tar bort bildposten. Kontrollera lokala hinder innan bilden tas bort externt.
         recipeRepository.delete(recipe);
+        recipeRepository.flush();
+        CloudinaryDeletion.delete(cloudinary, publicId);
     }
 }
 

@@ -12,6 +12,7 @@
     <!-- Formuläret visas när showCreateForm är true -->
     <RecipeForm
       v-if="showCreateForm"
+      :key="recipeToEdit?.id"
       :existingRecipe="recipeToEdit"
       :allRecipes="allRecipes"
       @saved="onRecipeSaved"
@@ -60,23 +61,26 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import axios from 'axios'
 import Button from 'primevue/button'
-
-import { useConfirmationStore } from '@/stores/useConfirmationStore'
 import RecipeForm from '@/components/RecipeForm.vue'
+import recipeService from '@/services/recipeService.js'
+import { useRecipeStore } from '@/stores/useRecipeStore'
+import { useSessionScope } from '@/stores/useSessionScope.js'
+import { useConfirmationStore } from '@/stores/useConfirmationStore'
 import { useToaster } from '@/stores/useToastStore'
 import { showLoading, hideLoading } from '@/stores/useLoadingStore'
 
-const { showSuccessToast, showInfoToast, showErrorToast } = useToaster()
+const { showSuccessToast, showErrorToast } = useToaster()
+const { signal, isCurrent, sameSession } = useSessionScope()
+const recipeStore = useRecipeStore()
 const confirmationStore = useConfirmationStore()
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
-
 const recipes = ref([])
 const allRecipes = ref([])
 const selectedRecipe = ref(null)
 const showCreateForm = ref(false)
 const recipeToEdit = ref(null)
+const op = ref(null)
+let revision = 0
 
 const toggleForm = () => {
   if (showCreateForm.value) {
@@ -85,111 +89,115 @@ const toggleForm = () => {
   showCreateForm.value = !showCreateForm.value
 }
 
-const fetchMyRecipes = async () => {
+function reportError(error, message) {
+  if (isCurrent() && error.code !== 'ERR_CANCELED' && error.code !== 'UNAUTHORIZED') {
+    showErrorToast(message)
+  }
+}
+
+async function fetchMyRecipes() {
+  if (!isCurrent()) return
+  const requested = revision
   showLoading()
   try {
-    const res = await axios.get(`${apiUrl}/api/recipes/my`, {
-      headers: { Authorization: localStorage.getItem('auth') }
-    })
-  recipes.value = res.data
-  }catch(err) {
-    showErrorToast('Gick inte att hämta recept')
+    const mine = await recipeService.getMyRecipes({ signal })
+    if (isCurrent() && requested === revision) recipes.value = mine
+  } catch (error) {
+    if (requested === revision) reportError(error, 'Gick inte att hämta recept')
   } finally {
     hideLoading()
   }
 }
 
-const fetchAllRecipes = async () => {
+async function fetchAllRecipes() {
+  if (!isCurrent()) return
+  const requested = revision
+  showLoading()
   try {
-    const res = await axios.get(`${apiUrl}/api/recipes`, {
-      headers: { Authorization: localStorage.getItem('auth') }
-    })
-  allRecipes.value = res.data
-  }catch(err) {
-
+    const all = await recipeService.getAllRecipes({ signal })
+    if (isCurrent() && requested === revision) allRecipes.value = all
+  } catch (error) {
+    if (requested === revision) reportError(error, 'Kunde inte hämta recept för namnkontrollen.')
   } finally {
-
+    hideLoading()
   }
 }
 
-onMounted(()=> {
-  fetchMyRecipes()
-  fetchAllRecipes()
-})
+function refreshRecipes() {
+  revision++
+  return Promise.all([fetchMyRecipes(), fetchAllRecipes()])
+}
 
-async function showIngredients(event, recipe) {
+onMounted(refreshRecipes)
+
+function showIngredients(event, recipe) {
   selectedRecipe.value = recipe
-  // Access OverlayPanel via template ref
   op.value.toggle(event)
 }
 
-const op = ref(null)
-
-// Ta bort recept
-async function deleteRecipe(id) {
+function deleteRecipe(id) {
+  if (!isCurrent()) return
   confirmationStore.confirm2(async () => {
+    if (!isCurrent()) return
+    op.value?.hide()
+    showLoading()
     try {
-      op.value?.hide()
-      showLoading()
-      await axios.delete(`${apiUrl}/api/recipes/${id}`, {
-        headers: { Authorization: localStorage.getItem('auth') }
-      })
-      recipes.value = recipes.value.filter(r => r.id !== id)
+      await recipeService.deleteRecipe(id)
+      if (!sameSession()) return
+      recipeStore.removePending(id)
+      if (!isCurrent()) return
+      revision++
+      recipes.value = recipes.value.filter((recipe) => recipe.id !== id)
+      allRecipes.value = allRecipes.value.filter((recipe) => recipe.id !== id)
+      if (recipeToEdit.value?.id === id) toggleForm()
+      if (selectedRecipe.value?.id === id) selectedRecipe.value = null
       showSuccessToast('Recept borttaget!')
-    } catch (err) {
-      showErrorToast('Gick inte att ta bort recept')
+    } catch (error) {
+      reportError(error, 'Gick inte att ta bort recept')
     } finally {
       hideLoading()
-      op.value?.hide()
     }
   })
 }
 
-// Editera recept - du kan navigera till en edit-sida eller visa ett formulär
-async function editRecipe(recipe) {
+function editRecipe(recipe) {
   op.value?.hide()
   selectedRecipe.value = { ...recipe }
   showCreateForm.value = true
   recipeToEdit.value = recipe
 }
 
-// Hantera event från CreateRecipeForm när nytt recept sparats
-const onRecipeSaved = () => {
+function onRecipeSaved() {
+  if (!isCurrent()) return
   showCreateForm.value = false
   recipeToEdit.value = null
-  fetchMyRecipes()
+  selectedRecipe.value = null
+  return refreshRecipes()
 }
 
-const onImageDeleted = (recipeId) => {
-  // Uppdatera det som visas i formuläret
-  if (recipeToEdit.value?.id === recipeId) {
-    recipeToEdit.value = {
-      ...recipeToEdit.value,
-      image: null // 👈 DETTA gör att v-if slutar gälla
-    };
-  }
-
-  // Uppdatera det som visas i listan (om du har bild där med)
-  const index = recipes.value.findIndex(r => r.id === recipeId);
-  if (index !== -1) {
-    recipes.value.splice(index, 1, {
-      ...recipes.value[index],
-      image: null // 👈 detta också
-    });
-  }
-
-  // Uppdatera Popovern om den är öppen
-  if (selectedRecipe.value?.id === recipeId) {
-    selectedRecipe.value = {
-      ...selectedRecipe.value,
-      image: null
-    };
+function onImageDeleted(recipeId) {
+  if (!isCurrent()) return
+  for (const recipe of [
+    recipes.value.find((item) => item.id === recipeId),
+    allRecipes.value.find((item) => item.id === recipeId),
+    recipeToEdit.value,
+    selectedRecipe.value,
+  ]) {
+    if (recipe?.id !== recipeId) continue
+    recipe.image = null
+    delete recipe.invalidImage
   }
 }
-
 </script>
 
 <style scoped>
+  .card{
+    width: 500px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+  }
 
   .popover-content {
     max-width: 300px; /* Justera efter behov */
@@ -203,7 +211,8 @@ const onImageDeleted = (recipeId) => {
     word-break: break-word; /* 👈 förhindrar overflow om ord är långa */
   }
   .cancel-create-buttons{
-    width: 100%;
+    width: 40%;
+
   }
 
   .popover-image {

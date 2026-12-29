@@ -10,29 +10,43 @@
 
       <!-- Vanlig meny för större skärmar -->
       <nav class="nav-desktop">
-        <span v-if="authStore.user" class="pi pi-user"> Inloggad som: {{ authStore.user.firstName }}</span>
+        <span v-if="authStore.user" class="account">
+          <i class="pi pi-user" aria-hidden="true"></i> Inloggad som {{ authStore.user.username }}
+        </span>
         <RouterLink to="/mypage">Mina sidor</RouterLink>
         <RouterLink to="/myrecipes">Mina Recept</RouterLink>
         <RouterLink to="/recipes">Swipea Recept</RouterLink>
         <RouterLink to="/shoppinglist">Handlingslista</RouterLink>
-        <RouterLink to="/admin" v-if="isAdmin">Admin</RouterLink>
+        <RouterLink to="/admin" v-if="authStore.isAdmin">Admin</RouterLink>
         <Button icon="pi pi-question-circle" severity="secondary" @click="openInfoModal" />
-        <Button icon="pi pi-sign-out" label="Logga ut" @click="handleLogout" />
+        <Button
+          icon="pi pi-sign-out"
+          label="Logga ut"
+          :disabled="authStore.isLoading"
+          @click="handleLogout"
+        />
       </nav>
       
     </div>
 
     <!-- PrimeVue Drawer för mobilmeny -->
     <Drawer v-model:visible="isMenuVisible" position="left" class="mobile-menu">
-      <span v-if="authStore.user" class="pi pi-user"> Inloggad som: {{ authStore.user.firstName }}</span>
+      <span v-if="authStore.user" class="account">
+        <i class="pi pi-user" aria-hidden="true"></i> Inloggad som {{ authStore.user.username }}
+      </span>
       <div class="mobile-links">
         <RouterLink to="/mypage" @click="isMenuVisible = false">Mina sidor</RouterLink>
         <RouterLink to="/myrecipes" @click="isMenuVisible = false">Mina Recept</RouterLink>
         <RouterLink to="/recipes" @click="isMenuVisible = false">Swipea Recept</RouterLink>
         <RouterLink to="/shoppinglist" @click="isMenuVisible = false">Handlingslista</RouterLink>
-        <RouterLink to="/admin" v-if="isAdmin" @click="isMenuVisible = false">Admin</RouterLink>
+        <RouterLink to="/admin" v-if="authStore.isAdmin" @click="isMenuVisible = false">Admin</RouterLink>
         <Button icon="pi pi-question-circle" severity="secondary" @click="openInfoModal" />
-        <Button icon="pi pi-sign-out" label="Logga ut" @click="handleLogout" />
+        <Button
+          icon="pi pi-sign-out"
+          label="Logga ut"
+          :disabled="authStore.isLoading"
+          @click="handleLogout"
+        />
       </div>
     </Drawer>
     
@@ -57,28 +71,34 @@
 </template>
 
 <script setup>
-  import { ref } from 'vue';
-  import { RouterLink } from 'vue-router'
-  import { useAuthStore } from '@/stores/useAuthStore';
-  import { useRouter } from 'vue-router';
-  import { computed } from 'vue';
-  import Drawer from 'primevue/drawer'
+import { ref } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
+import Drawer from 'primevue/drawer'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { useToaster } from '@/stores/useToastStore'
 
-  const authStore = useAuthStore()
-  const router = useRouter()
-  const isAdmin = computed(() => authStore.user?.role === 'ADMIN')
-  const isMenuVisible = ref(false)
-  const infoModal = ref(false)
+const authStore = useAuthStore()
+const router = useRouter()
+const { showErrorToast, showInfoToast } = useToaster()
+const isMenuVisible = ref(false)
+const infoModal = ref(false)
 
-  const handleLogout = () => {
-    authStore.logout()
-    router.push('/login')
-  }
-
-  const openInfoModal = (() => {
-    infoModal.value = true
+async function handleLogout() {
+  if (authStore.isLoading) return
+  try {
+    const confirmed = await authStore.logout()
     isMenuVisible.value = false
-  })
+    await router.replace('/login')
+    if (!confirmed) showInfoToast('Sessionen har redan upphört.')
+  } catch {
+    showErrorToast('Utloggningen kunde inte bekräftas. Kontrollera sessionen och försök igen.')
+  }
+}
+
+function openInfoModal() {
+  infoModal.value = true
+  isMenuVisible.value = false
+}
 </script>
 
 <style scoped>
@@ -105,6 +125,10 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.account {
+  overflow-wrap: anywhere;
 }
 
 /* Visa navbar-länkar bara på större skärmar */
@@ -135,4 +159,3 @@ header {
   padding: 1rem;
 }
 </style>
-

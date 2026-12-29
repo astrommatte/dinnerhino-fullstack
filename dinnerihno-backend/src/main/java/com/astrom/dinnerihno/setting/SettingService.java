@@ -12,11 +12,11 @@ public class SettingService {
     public boolean isUserRegistrationAllowed() {
         return settingRepository.findTopByOrderByIdAsc()
                 .map(Setting::isAllowUserRegistration)
-                .orElse(true); // default till false om ingen inställning finns
+                .orElse(false);
     }
 
     public void updateAllowUserRegistration(boolean allow) {
-        Setting setting = settingRepository.findFirst().orElseGet(() -> new Setting());
+        Setting setting = settingRepository.findTopByOrderByIdAsc().orElseGet(() -> new Setting());
         setting.setAllowUserRegistration(allow);
         settingRepository.save(setting);
     }

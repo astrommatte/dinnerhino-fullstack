@@ -3,6 +3,10 @@ import { createPinia } from 'pinia'
 
 import App from './App.vue'
 import router from './router'
+import { installAuthGuard } from './router/authGuard.js'
+import { useAuthStore } from './stores/useAuthStore.js'
+import api from './services/api.js'
+import { sessionChannel } from './services/sessionChannel.js'
 import './assets/main.css'
 import 'primeicons/primeicons.css'
 
@@ -30,7 +34,9 @@ import { Panel } from 'primevue'
 
 const app = createApp(App)
 
-app.use(createPinia())
+const pinia = createPinia()
+app.use(pinia)
+installAuthGuard(router, useAuthStore(pinia), api, sessionChannel)
 app.use(router)
 
 app.use(PrimeVue, {

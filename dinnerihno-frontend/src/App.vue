@@ -1,33 +1,60 @@
 <template>
-  <Navbar v-if="!isLoginPage" />
-  <ConfirmDialog/>
+  <Navbar
+    v-if="authStore.isLoggedIn && !authStore.retryPath && route.matched.length && !route.meta.guestOnly"
+  />
+  <ConfirmDialog :key="`confirm-${authStore.sessionVersion}`" />
   <Toast position="top-center" />
-  <router-view />
-  
-  <div v-if="isLoading" class="overlay-spinner">
+  <section v-if="authStore.retryPath" role="alert">
+    <p>Det gick inte att kontrollera din session.</p>
+    <p v-if="authStore.isLoggedIn">
+      Kontrollera sessionen igen innan du loggar ut. Se sedan att rätt användarnamn visas i menyn.
+    </p>
+    <Button label="Försök igen" :disabled="authStore.isLoading" @click="retrySession" />
+  </section>
+  <router-view
+    v-else-if="canShowView"
+    :key="route.meta.guestOnly ? 'guest' : authStore.sessionVersion"
+  />
+
+  <div
+    v-if="starting || authStore.isLoading || isLoading || authStore.checkingTab"
+    class="overlay-spinner"
+    :class="{ 'checking-tab': authStore.checkingTab }"
+  >
     <ProgressSpinner />
   </div>
-  <!-- <Footer/> -->
 </template>
 
 <script setup>
-import { useRoute } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import Navbar from './components/Navbar.vue'
-import Footer from './components/Footer.vue'
-import { computed, onMounted } from 'vue'
 import { useAuthStore } from './stores/useAuthStore'
 import { isLoading } from './stores/useLoadingStore'
 
 const route = useRoute()
-const isLoginPage = computed(() => route.path === '/login')
-
+const router = useRouter()
 const authStore = useAuthStore()
+const starting = computed(() => !route.matched.length && !authStore.retryPath)
+// Dölj skyddat innehåll direkt om sessionen upphör innan omdirigeringen är färdig.
+const canShowView = computed(
+  () =>
+    route.matched.length > 0 &&
+    (route.meta.guestOnly ||
+      (authStore.isLoggedIn && (!route.meta.requiresAdmin || authStore.isAdmin))),
+)
 
-onMounted(() => {
-  if (authStore.token) {
-    authStore.fetchUserProfile()
+async function retrySession() {
+  if (!authStore.retryPath || authStore.isLoading) return
+  const target = authStore.retryPath
+  const previous = route.fullPath
+  try {
+    const { path, query, hash } = router.resolve(target)
+    await router.replace({ path, query, hash, force: true })
+  } catch {
+    if (route.fullPath === previous && !authStore.retryPath) authStore.retryPath = target
   }
-})
+}
 </script>
 
 <style>
@@ -43,6 +70,11 @@ onMounted(() => {
     justify-content: center;
     align-items: center;
     z-index: 1100;
+  }
+
+  .overlay-spinner.checking-tab {
+    background-color: var(--p-content-background, white);
+    z-index: 9999;
   }
 
   .p-toast{

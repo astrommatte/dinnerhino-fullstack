@@ -14,9 +14,20 @@
 
       <InputText id="username" v-model="user.username" placeholder="Användarnamn" />
 
-      <Password id="password" v-model="user.password" toggleMask placeholder="Lösenord" />
+      <Password
+        inputId="password"
+        v-model="user.password"
+        toggleMask
+        placeholder="Nytt lösenord"
+        :feedback="false"
+        :invalid="passwordInvalid"
+        :inputProps="{ autocomplete: 'new-password', 'aria-describedby': 'password-hint' }"
+      />
+      <small id="password-hint">
+        Lämna tomt för att behålla nuvarande lösenord. {{ passwordRequirements }}
+      </small>
 
-      <div class="field-checkbox">
+      <div v-if="user.role !== 'ADMIN'" class="field-checkbox">
         <ToggleSwitch inputId="isActive" v-model="user.active" :binary="true" />
         <label for="isActive">Aktiv</label>
       </div>
@@ -24,18 +35,19 @@
 
     <template #footer>
       <Button label="Avbryt" icon="pi pi-times" class="p-button-text" @click="cancel" />
-      <Button label="Spara" icon="pi pi-check" @click="save" />
+      <Button label="Spara" icon="pi pi-check" :disabled="passwordInvalid" @click="save" />
     </template>
   </Dialog>
 </template>
 
 <script setup>
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import { ToggleSwitch } from 'primevue'
 import Button from 'primevue/button'
+import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -56,6 +68,9 @@ const user = reactive({
   password: '',
   isActive: false
 })
+const passwordInvalid = computed(
+  () => Boolean(user.password?.trim()) && !isValidNewPassword(user.password),
+)
 
 // Uppdatera reaktiv user när props.userData ändras
 watch(() => props.userData, (newVal) => {
@@ -65,13 +80,8 @@ watch(() => props.userData, (newVal) => {
   }
 }, { immediate: true })
 
-const visible = reactive({
-  value: props.modelValue
-})
-
-// Watch modelValue för att uppdatera synlighet
-watch(() => props.modelValue, (val) => {
-  visible.value = val
+watch(() => props.modelValue, (open) => {
+  if (!open) user.password = ''
 })
 
 function cancel() {
@@ -80,6 +90,7 @@ function cancel() {
 }
 
 function save() {
+  if (passwordInvalid.value) return
   emit('save', { ...user })
   emit('update:modelValue', false)
 }

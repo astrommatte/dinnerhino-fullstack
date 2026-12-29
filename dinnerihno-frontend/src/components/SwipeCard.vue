@@ -1,10 +1,12 @@
 <template>
-  <div class="swipe-hint">
+  <div v-if="currentRecipe" class="swipe-hint">
     <span class="arrow left">⬅</span>
-    <Button icon="pi pi-question-circle" label="Hur gör man?" @click="openInfoModal()"/>
+    <Button icon="pi pi-question-circle" label="Hur gör man?" @click="openInfoModal()" />
     <span class="arrow right">➡</span>
   </div>
-  <h4 class="title-text">Totalt antal recept i databasen: {{ totalAmountOfrecipes }}</h4>
+  <h4 v-if="currentRecipe" class="title-text">
+    Totalt antal recept i databasen: {{ totalAmountOfrecipes }}
+  </h4>
   <div
     class="swipe-card"
     v-if="currentRecipe"
@@ -13,7 +15,6 @@
     @touchmove="moveSwipe"
     @touchend="endSwipe"
   >
-
     <div class="card">
       <h3 class="title-text">{{ currentRecipe.name }}</h3>
       <!-- SwipeCard.vue -->
@@ -36,12 +37,13 @@
         <img
           :src="dialogImageUrl"
           alt="Stor receptbild"
-          style="width: 100%; height: auto; object-fit: contain;"
+          style="width: 100%; height: auto; object-fit: contain"
         />
       </Dialog>
 
       <p><strong>Portioner:</strong> {{ currentRecipe.servings }}</p>
 
+      <p v-if="currentSelection?.submitted">Redan skickat. Markeringarna är låsta.</p>
       <h4>Ingredienser:</h4>
       <ul>
         <li
@@ -54,26 +56,60 @@
         </li>
       </ul>
       <div class="swipe-buttons">
-        <Button icon="pi pi-thumbs-down" @click="recipeStore.skipCurrentRecipe(), showSuccessToast('Hoppar över recept!')" />
-        <Button icon="pi pi-thumbs-up" @click="recipeStore.likeCurrentRecipe(), showSuccessToast('Recept inlagt i handlingslista!')" />
+        <Button icon="pi pi-thumbs-down" :disabled="shoppingListStore.updating" @click="skip" />
+        <Button
+          icon="pi pi-thumbs-up"
+          :disabled="shoppingListStore.updating || currentSelection?.submitted"
+          @click="like"
+        />
       </div>
     </div>
-    <Popover v-if="infoModal"/>
+    <Popover v-if="infoModal" />
   </div>
-  
+
+  <section v-if="pendingRecipes.length" class="pending-recipes">
+    <h3>Oskickade val</h3>
+    <ul>
+      <li v-for="recipe in pendingRecipes" :key="recipe.id">
+        <span>{{ recipe.name }}</span>
+        <Button
+          size="small"
+          severity="secondary"
+          label="Ta bort valet"
+          :aria-label="`Ta bort valet ${recipe.name}`"
+          :disabled="shoppingListStore.updating"
+          @click="removePending(recipe.id)"
+        />
+        <p v-if="failedRecipe?.id === recipe.id" role="alert">
+          Kontrollera om {{ recipe.name }} finns i handlingslistan innan du försöker igen.
+        </p>
+      </li>
+    </ul>
+  </section>
+
   <div class="reset-and-submit-buttons">
-    <Button icon="pi pi-refresh" label="Avbryt" severity="warning" @click="reset" />
-    <Button icon="pi pi-check" label="Klar" severity="success" @click="submit" />
+    <Button
+      icon="pi pi-refresh"
+      label="Avbryt"
+      severity="warning"
+      :disabled="shoppingListStore.updating"
+      @click="reset"
+    />
+    <Button
+      icon="pi pi-check"
+      label="Klar"
+      severity="success"
+      :disabled="shoppingListStore.updating"
+      @click="submit"
+    />
 
     <Dialog header="Instruktioner och info" v-model:visible="infoModal" modal closeOnEscape>
       <ul>
         <li>Swipea höger för att lägga till.</li>
         <li>Swipea vänster för att skippa.</li>
         <li>Det funkar även att trycka på tumme upp/ner</li>
-        <li>Tryck klar när du känner dig redo att gå till handlingslistan. Kommer du inte dit automatiskt, så kan du
-          bara klicka i menyn.
-        </li>
-        <li>Tryck på avbryt om du rensa det du har valt och vill börja om.</li>
+        <li>Tryck på Klar för att skicka valda recept och öppna handlingslistan.</li>
+        <li>Tryck på Avbryt för att rensa val som inte har skickats till handlingslistan.</li>
       </ul>
     </Dialog>
   </div>
@@ -81,125 +117,146 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRecipeStore } from '../stores/useRecipeStore'
+import { useRouter } from 'vue-router'
+import { Dialog } from 'primevue'
+import shoppingListService from '@/services/shoppingListService.js'
+import { useSessionScope } from '@/stores/useSessionScope.js'
+import { useRecipeStore } from '@/stores/useRecipeStore'
 import { useShoppingListStore } from '@/stores/useShoppingListStore'
 import { useToaster } from '@/stores/useToastStore'
 import { hideLoading, showLoading } from '@/stores/useLoadingStore'
-import router from '@/router'
-import axios from 'axios'
-import { Dialog } from 'primevue'
 
 const { showSuccessToast, showInfoToast, showErrorToast } = useToaster()
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+const router = useRouter()
+const { signal, isCurrent, sameSession } = useSessionScope()
 const recipeStore = useRecipeStore()
 const shoppingListStore = useShoppingListStore()
 const currentRecipe = computed(() => recipeStore.recipes[recipeStore.currentIndex])
+const currentSelection = computed(() =>
+  recipeStore.likedRecipes.find((recipe) => recipe.id === currentRecipe.value?.id),
+)
+const pendingRecipes = computed(() => recipeStore.pendingRecipes)
+const failedId = ref(null)
+const failedRecipe = computed(() =>
+  pendingRecipes.value.find((recipe) => recipe.id === failedId.value),
+)
 const totalAmountOfrecipes = computed(() => recipeStore.recipes.length)
-//const recipeOwnerUsername = computed(() => recipeStore.recipes[recipeStore.currentIndex].createdByUsername)
 const infoModal = ref(false)
 const imageDialogVisible = ref(false)
 const dialogImageUrl = ref(null)
 const translateX = ref(0)
-const rotation = ref(0)
 const isAnimating = ref(false)
 
-const openImageDialog = (url) => {
+function openImageDialog(url) {
   dialogImageUrl.value = url
   imageDialogVisible.value = true
 }
-// Visa feedback till användaren när de gått igenom alla recept
-// Reagera varje gång recepten startar om
-watch(() => recipeStore.loopEvent, () => {
-  showInfoToast('Finns inga fler recept, så nu börjar listan om, när du är klar tryck på "klar"')
-})
 
-const toggleAtHome = (ingredient) => {
-  ingredient.isAlreadyAtHome = !ingredient.isAlreadyAtHome
+watch(
+  () => recipeStore.loopEvent,
+  (count) => {
+    if (count && isCurrent()) showInfoToast('Listan börjar om. Tryck på Klar när du är färdig.')
+  },
+)
+
+function toggleAtHome(ingredient) {
+  if (isCurrent() && !shoppingListStore.updating) recipeStore.toggleAtHome(ingredient)
 }
 
-let startX = 0
+function like() {
+  if (!isCurrent() || shoppingListStore.updating) return
+  if (recipeStore.likeCurrentRecipe()) showSuccessToast('Recept valt!')
+  else showInfoToast('Du har redan valt det här receptet.')
+}
 
-const startSwipe = (e) => {
-  if (isAnimating.value) return
+function skip() {
+  if (!isCurrent() || shoppingListStore.updating) return
+  recipeStore.skipCurrentRecipe()
+  showSuccessToast('Hoppar över recept!')
+}
+
+let startX = null
+
+function startSwipe(e) {
+  if (isAnimating.value || shoppingListStore.updating) return
   startX = e.touches[0].clientX
 }
 
-const moveSwipe = (e) => {
-  if (isAnimating.value) return
-  const currentX = e.touches[0].clientX
-  const diff = currentX - startX
-  // ge lite rörelse, men dämpad
-  translateX.value = diff * 0.6
+function moveSwipe(e) {
+  if (startX === null) return
+  translateX.value = (e.touches[0].clientX - startX) * 0.6
 }
 
-const endSwipe = (e) => {
+function endSwipe(e) {
+  if (startX === null) return
   const diff = e.changedTouches[0].clientX - startX
-
-  if (diff > 100) {
-    
-    showSuccessToast('Recept inlagt i handlingslista!')
-    recipeStore.likeCurrentRecipe()
-  } else if (diff < -100) {
-    showSuccessToast('Hoppar över recept!')
-    recipeStore.skipCurrentRecipe()
-    
-  }
-
-  resetPosition()
-}
-
-const resetPosition = () => {
+  startX = null
+  if (diff > 100) like()
+  else if (diff < -100) skip()
   isAnimating.value = true
   translateX.value = 0
-  rotation.value = 0
   setTimeout(() => (isAnimating.value = false), 200)
 }
 
-const reset = () => {
-  showInfoToast('Börjar om och nollställer listan!')
+function reset() {
+  if (!isCurrent() || shoppingListStore.updating) return
+  failedId.value = null
   recipeStore.reset()
+  showInfoToast('Oskickade val har rensats.')
 }
 
-const submit = async () => {
-  const liked = recipeStore.likedRecipes
-  if (liked.length === 0) {
-    showInfoToast('Du har inga gillade recept att skicka till handlingslistan.')
+function removePending(id) {
+  if (!isCurrent() || shoppingListStore.updating) return
+  recipeStore.removePending(id)
+  if (failedId.value === id) failedId.value = null
+}
+
+async function submit() {
+  if (!isCurrent() || shoppingListStore.updating) return
+  recipeStore.refreshSelections()
+  const pending = pendingRecipes.value.map((recipe) => recipe.id)
+  if (!pending.length && !recipeStore.submittedRecipes.length) {
+    showInfoToast('Du har inga valda recept att skicka till handlingslistan.')
     return
   }
 
+  shoppingListStore.updating = true
+  showLoading()
+  failedId.value = null
+  let sent = 0
+  let sendingId = null
   try {
-    showLoading()
-    await Promise.all(
-      liked.map(recipe =>
-        axios.post(`${apiUrl}/api/shopping-list/add/${recipe.id}`, null, {
-          headers: {
-            Authorization: localStorage.getItem('auth'),
-          }
-        })
-      )
-    )
-    
-    // 💾 Spara de lokala ingrediens-flaggorna
-    shoppingListStore.setOverriddenItems(
-      liked.flatMap(recipe =>
-        recipe.ingredients.map(ingredient => ({
-          name: ingredient.name,
-          isAlreadyAtHome: !!ingredient.isAlreadyAtHome
-        }))
-      )
-    )
-
-    router.push('/shoppinglist')
+    await shoppingListStore.withShoppingListLock(signal, async () => {
+      // Skicka bara de val som fanns vid klicket och som fortfarande väntar på bekräftelse.
+      for (const id of pending) {
+        if (!isCurrent()) return
+        const selection = recipeStore.snapshotPending(id)
+        if (!selection) continue
+        sendingId = id
+        await shoppingListService.addRecipe(id)
+        if (!sameSession()) return
+        recipeStore.markSubmitted(id, selection)
+        sendingId = null
+        sent++
+      }
+    })
   } catch (error) {
-    showErrorToast('Kunde inte skicka recept till inköpslistan.')
+    if (!isCurrent() || error.code === 'ERR_CANCELED' || error.code === 'UNAUTHORIZED') return
+    failedId.value = sendingId
+    showErrorToast(
+      `${sent} av ${pending.length} recept bekräftade. Kontrollera handlingslistan innan du försöker igen.`,
+    )
+    return
   } finally {
+    if (sameSession()) shoppingListStore.updating = false
     hideLoading()
   }
+  if (isCurrent()) await router.push('/shoppinglist')
 }
 
-const openInfoModal = (() => {
+function openInfoModal() {
   infoModal.value = true
-})
+}
 </script>
 
 <style scoped>
@@ -240,6 +297,28 @@ const openInfoModal = (() => {
 
 .card ul {
   padding-left: 1.2rem;
+}
+
+.pending-recipes {
+  max-width: 500px;
+  margin: 0 auto 1rem;
+}
+
+.pending-recipes ul {
+  padding: 0;
+}
+
+.pending-recipes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.pending-recipes p {
+  grid-column: 1 / -1;
 }
 
 .reset-and-submit-buttons{

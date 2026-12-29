@@ -37,7 +37,6 @@
         <!-- Ingredienser -->
         <h3 class="title-text">Ingredienser</h3>
         <div
-          v-if="showIngredientForm"
           v-for="(ingredient, index) in recipe.ingredients"
           :key="index"
           class="p-inputgroup mb-2"
@@ -48,208 +47,176 @@
         </div>
         <Button label="Lägg till ingrediens" class="mt-2" @click="addIngredient" />
 
-        <FileUpload
-          mode="basic"
-          name="image"
-          accept="image/*"
-          customUpload
-          chooseLabel="Välj bild"
-          @select="onImageSelect"
-        />
-
-        <div v-if="recipe.image?.url" class="recipe-image-container">
-          <img :src="recipe.image.url" alt="Receptbild" class="image-preview" />
-          <Button icon="pi pi-times" severity="danger" @click="removeImage" class="remove-image-btn" />
-        </div>
+        <template v-if="recipe.image || recipe.invalidImage">
+          <p v-if="recipe.invalidImage">Den sparade bilden kan inte visas.</p>
+          <p>Ta bort den nuvarande bilden innan du väljer en ny.</p>
+          <div class="recipe-image-container">
+            <img v-if="recipe.image" :src="recipe.image.url" alt="Receptbild" class="image-preview" />
+            <Button
+              label="Ta bort bild"
+              severity="danger"
+              :disabled="submitting"
+              @click="removeImage"
+            />
+          </div>
+        </template>
+        <template v-else>
+          <FileUpload
+            mode="basic"
+            name="image"
+            accept="image/jpeg,image/png,image/webp"
+            customUpload
+            chooseLabel="Välj bild"
+            @select="onImageSelect"
+          />
+          <small>JPG, PNG eller WebP utan animation. Högst 2 MB, 16 megapixlar och 8 192 pixlar per sida.</small>
+        </template>
 
         <!-- Skapa-knapp -->
-        <Button label="Spara recept" class="mt-4" @click="submitRecipe" />
+        <Button label="Spara recept" class="mt-4" :disabled="submitting" @click="submitRecipe" />
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch } from 'vue'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
 import InputNumber from 'primevue/inputnumber'
 import Button from 'primevue/button'
-import axios from 'axios'
+import FloatLabel from 'primevue/floatlabel'
+import FileUpload from 'primevue/fileupload'
+import recipeService from '@/services/recipeService.js'
+import imageService from '@/services/imageService.js'
+import { useSessionScope } from '@/stores/useSessionScope.js'
 import { useToaster } from '@/stores/useToastStore'
 import { hideLoading, showLoading } from '@/stores/useLoadingStore'
-import FloatLabel from 'primevue/floatlabel'
 import { useConfirmationStore } from '@/stores/useConfirmationStore'
-import { useRecipeStore } from '@/stores/useRecipeStore'
-import FileUpload from 'primevue/fileupload';
 
+const { isCurrent } = useSessionScope()
 const confirmationStore = useConfirmationStore()
 const { showSuccessToast, showErrorToast, showInfoToast } = useToaster()
-const showIngredientForm = ref(false)
-const selectedFile = ref(null);
-const recipeStore = useRecipeStore()
+const selectedFile = ref(null)
+const submitting = ref(false)
 
 const props = defineProps({
   existingRecipe: {
     type: Object,
-    default: null
+    default: null,
   },
-  allRecipes: Array
+  allRecipes: Array,
 })
-
-const resetForm = () => {
-  recipe.value = {
-    name: '',
-    description: '',
-    servings: 1,
-    ingredients: [],
-    image: null
-  }
-}
 
 const emit = defineEmits(['saved', 'imageDeleted'])
+const recipe = ref(null)
 
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
-
-const recipe = ref({
-  name: '',
-  description: '',
-  servings: 1,
-  ingredients: [
-    { name: '', quantity: '' }  // quantity som string, utan unit
-  ],
-  image: null
-})
-
-watch(() => props.existingRecipe, (newVal) => {
-  if (newVal) {
-    recipe.value = JSON.parse(JSON.stringify(newVal)) // Deep copy
-  } else {
-    resetForm()
-  }
-}, { immediate: true })
-
-const addIngredient = () => {
-  recipe.value.ingredients.push({ name: '', quantity: '' })
-  showIngredientForm.value = true
+function resetForm() {
+  selectedFile.value = null
+  recipe.value = { name: '', description: '', servings: 1, ingredients: [], image: null }
 }
 
-const removeIngredient = (index) => {
+watch(
+  () => props.existingRecipe,
+  (existing) => {
+    resetForm()
+    if (existing) recipe.value = JSON.parse(JSON.stringify(existing))
+  },
+  { immediate: true },
+)
+
+function addIngredient() {
+  recipe.value.ingredients.push({ name: '', quantity: '' })
+}
+
+function removeIngredient(index) {
   recipe.value.ingredients.splice(index, 1)
 }
 
 function onImageSelect(event) {
-  const file = event.files?.[0];
-  if (file) {
-    selectedFile.value = file;
-  }
-
-    // 🔍 1. Kolla filstorlek (max 2 MB)
-    const maxSize = 2 * 1024 * 1024 // 2 MB
-  if (file.size > maxSize) {
-    showErrorToast(`Filen "${file.name}" är för stor! Maxgräns är 2 MB.`)
-    selectedFile.value = null
+  selectedFile.value = null
+  const file = event.files?.[0]
+  if (!file) return
+  if (file.size === 0 || file.size > 2 * 1024 * 1024) {
+    showErrorToast('Välj en bild som inte är tom och är högst 2 MB.')
     return
   }
-
-  // 🔍 2. Kolla filtyp (tillåt bara bilder)
-  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
-  if (!allowedTypes.includes(file.type)) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     showErrorToast('Endast JPG, PNG eller WEBP tillåts.')
-    selectedFile.value = null
     return
   }
+  selectedFile.value = file
 }
 
-async function removeImage () {
+function removeImage() {
+  const id = props.existingRecipe?.id
+  if (!isCurrent() || submitting.value || !id) return
   confirmationStore.confirm2(async () => {
+    if (!isCurrent() || submitting.value || props.existingRecipe?.id !== id) return
+    submitting.value = true
+    showLoading()
     try {
-      showLoading();
-      showInfoToast('Tar bort bild...');
-      
-      const headers = { Authorization: localStorage.getItem('auth') || '' };
-      await axios.delete(`${apiUrl}/api/images/recipe/${props.existingRecipe.id}`, { headers });
-
-      showSuccessToast('Bild borttagen!');
-      emit('imageDeleted', props.existingRecipe.id);
+      showInfoToast('Tar bort bild...')
+      await imageService.deleteRecipeImage(id)
+      if (!isCurrent() || props.existingRecipe?.id !== id) return
+      recipe.value.image = null
+      delete recipe.value.invalidImage
+      showSuccessToast('Bild borttagen!')
+      emit('imageDeleted', id)
     } catch (error) {
-      showErrorToast('Misslyckades att ta bort bild');
+      if (!isCurrent() || error.code === 'ERR_CANCELED' || error.code === 'UNAUTHORIZED') return
+      showErrorToast('Misslyckades att ta bort bild')
     } finally {
-      hideLoading();
+      submitting.value = false
+      hideLoading()
     }
-  });
+  })
 }
 
-const submitRecipe = async () => {
-  // Kolla om receptnamnet redan finns
-  const exists = props.allRecipes.some(r => r.name.trim().toLowerCase() === recipe.value.name.trim().toLowerCase());
-
+async function submitRecipe() {
+  if (!isCurrent() || submitting.value) return
+  const existing = props.existingRecipe
+  const name = recipe.value.name.trim().toLowerCase()
+  const exists = props.allRecipes.some(
+    (other) => other.id !== existing?.id && other.name.trim().toLowerCase() === name,
+  )
   if (exists) {
-    showErrorToast('Det finns redan ett recept med det namnet!');
-    return; // Avbryt hela funktionen här
+    showErrorToast('Det finns redan ett recept med det namnet!')
+    return
   }
+
+  const file = selectedFile.value
+  let saved
+  submitting.value = true
+  showLoading()
   try {
-    showLoading();
-    showInfoToast('Laddar upp nytt recept..');
-    const headers = { Authorization: localStorage.getItem('auth') };
-    let savedRecipeId = null;
-
-    if (props.existingRecipe && props.existingRecipe.id) {
-      // Uppdatera
-      // Ta bort ingredienser utan namn
-      recipe.value.ingredients = recipe.value.ingredients.filter(i => i.name.trim() !== '')
-
-      const res = await axios.put(
-        `${apiUrl}/api/recipes/${props.existingRecipe.id}`,
-        recipe.value,
-        { headers }
-      );
-      savedRecipeId = res.data.id;
-      
-    } else {
-      // Skapa nytt
-      // Ta bort ingredienser utan namn
-      recipe.value.ingredients = recipe.value.ingredients.filter(i => i.name.trim() !== '')
-
-      const res = await axios.post(
-        `${apiUrl}/api/recipes`,
-        recipe.value,
-        { headers }
-      );
-      savedRecipeId = res.data.id;
-      
-    }
-
-    // Ladda upp bild om en fil valts
-    if (selectedFile.value) {
-
-      // 2. Bygg formData
-      const formData = new FormData();
-      formData.append("file", selectedFile.value);
-      formData.append("recipeId", savedRecipeId); // För att backend ska koppla bilden till recept
-
-      // 3. Skicka till din egen server (inte direkt till Cloudinary)
-      await axios.post(`${apiUrl}/api/images/upload`, formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-          Authorization: localStorage.getItem('auth') || '',
-        }
-      });
-
-      selectedFile.value = null;
-    }
-    showSuccessToast('Recept skapat!');
-    emit('saved'); // för att uppdatera receptlistan
-    resetForm();
+    saved = existing
+      ? await recipeService.updateRecipe(existing.id, recipe.value)
+      : await recipeService.createRecipe(recipe.value)
+    if (!isCurrent()) return
+    if (file) await imageService.uploadImage(file, saved.id)
+    if (!isCurrent()) return
+    showSuccessToast(existing ? 'Recept uppdaterat!' : 'Recept skapat!')
   } catch (error) {
-    showErrorToast('Fel vid recept-sparande eller bilduppladdning.');
+    if (!isCurrent() || error.code === 'ERR_CANCELED' || error.code === 'UNAUTHORIZED') return
+    if (!saved) {
+      showErrorToast('Det gick inte att spara receptet.')
+      return
+    }
+    showErrorToast('Receptet sparades, men bilden kunde inte laddas upp. Försök igen via Redigera.')
   } finally {
-    hideLoading();
+    submitting.value = false
+    hideLoading()
   }
-};
+
+  // Ett sparat recept ska bara skapas en gång, även om bilden inte gick att ladda upp.
+  resetForm()
+  emit('saved')
+}
 </script>
 
 <style scoped>
+
     .image-preview {
     max-width: 150px;
     max-height: 100px;
@@ -257,16 +224,11 @@ const submitRecipe = async () => {
     object-fit: cover;
   }
 
-  .remove-image-btn {
-    background-color: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    padding: 0 !important;
-    color: var(--surface-500);
-    position: absolute;
-    border-radius: 50%;
-    cursor: pointer;
-    font-size: 5px;
+  .recipe-image-container {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
   }
 
   .textarea-wrapper {
@@ -303,13 +265,19 @@ const submitRecipe = async () => {
     margin-bottom: 1rem;
   }
 
-  .p-inputgroup{
-    margin-bottom: 1rem;
-  }
+.p-inputgroup{
+  margin-bottom: 1rem;
+  width: 250px;
+  height: 100px;
+}
 
-  .p-inputgroup button{
-    width: 15px;
-    height: 10px;
-    margin: 5px;
-  }
+.p-fluid{
+  width: 250px;
+}
+
+.p-inputgroup button{
+  width: 15px;
+  height: 10px;
+  margin: 5px;
+}
 </style>

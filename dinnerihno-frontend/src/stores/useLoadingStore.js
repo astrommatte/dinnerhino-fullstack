@@ -1,11 +1,12 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
-export const isLoading = ref(false)
+const pending = ref(0)
+export const isLoading = computed(() => pending.value > 0)
 
 export function showLoading() {
-  isLoading.value = true
+  pending.value++
 }
 
 export function hideLoading() {
-  isLoading.value = false
+  if (pending.value > 0) pending.value--
 }
