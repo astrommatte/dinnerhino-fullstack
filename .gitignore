@@ -1,1 +1,2 @@
-dinnerihno-backend/src/main/resources/application.yaml
+dinnerihno-backend/.env
+dinnerihno-backend/.env.local

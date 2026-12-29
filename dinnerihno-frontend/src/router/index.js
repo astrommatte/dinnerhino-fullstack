@@ -7,13 +7,24 @@ import AdminView from '../views/AdminView.vue'
 import ShoppingListView from '../views/ShoppingListView.vue'
 
 const routes = [
-  { path: '/', redirect: '/login' },
-  { path: '/login', component: LoginView },
-  { path: '/mypage', component: MyPageView },
-  { path: '/recipes', component: RecipeView },
-  { path: '/myrecipes', component: MyRecipesView },
-  { path: '/admin', component: AdminView },
-  { path: '/shoppinglist', component: ShoppingListView },
+  { path: '/', redirect: { name: 'login' } },
+  { path: '/login', name: 'login', component: LoginView, meta: { guestOnly: true } },
+  { path: '/mypage', name: 'mypage', component: MyPageView, meta: { requiresAuth: true } },
+  { path: '/recipes', name: 'recipes', component: RecipeView, meta: { requiresAuth: true } },
+  { path: '/myrecipes', name: 'myrecipes', component: MyRecipesView, meta: { requiresAuth: true } },
+  {
+    path: '/admin',
+    name: 'admin',
+    component: AdminView,
+    meta: { requiresAuth: true, requiresAdmin: true },
+  },
+  {
+    path: '/shoppinglist',
+    name: 'shoppinglist',
+    component: ShoppingListView,
+    meta: { requiresAuth: true },
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/recipes' },
 ]
 
 const router = createRouter({

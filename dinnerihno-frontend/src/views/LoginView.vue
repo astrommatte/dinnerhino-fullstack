@@ -1,137 +1,212 @@
 <template>
-  <div class="card">
-      <h2 class="title-text">{{ isRegistering ? 'Skapa konto' : 'Logga in' }}</h2>
+  <section v-if="authStore.pendingLoginId" class="card">
+    <h2 class="title-text">Kontrollera inloggningen</h2>
+    <p v-if="authStore.isLoading" role="status">Kontrollerar sessionen …</p>
+    <p v-else role="alert">
+      Servern godkände inloggningen, men vi kunde inte hämta din profil.
+      Du kan fortfarande vara inloggad. Försök igen utan att ange lösenordet eller logga ut.
+    </p>
+    <div class="login-view-buttons">
+      <Button
+        label="Försök igen"
+        :disabled="submitting || authStore.isLoading"
+        @click="retryLogin"
+      />
+      <Button
+        label="Logga ut"
+        severity="secondary"
+        :disabled="submitting || authStore.isLoading"
+        @click="handleLogout"
+      />
+    </div>
+  </section>
+  <form v-else class="card" @submit.prevent="handleSubmit">
+    <h2 class="title-text">{{ isRegistering ? 'Skapa konto' : 'Logga in' }}</h2>
 
-      <div class="field">
-        <FloatLabel variant="on">
-          <label for="username">Användarnamn</label>
-          <InputText
-            v-model="username"     
-          />
-        </FloatLabel>
-      </div>
+    <div class="field">
+      <FloatLabel variant="on">
+        <InputText
+          id="username"
+          v-model="username"
+          autocomplete="username"
+          :disabled="submitting"
+        />
+        <label for="username">Användarnamn</label>
+      </FloatLabel>
+    </div>
 
-      <div class="field" v-if="isRegistering">
-        <FloatLabel variant="on">
-          <label for="firstName">Förnamn</label>
-          <InputText
-            v-model="firstName"
-          />
-        </FloatLabel>
-      </div>
+    <div v-if="isRegistering" class="field">
+      <FloatLabel variant="on">
+        <InputText
+          id="firstName"
+          v-model="firstName"
+          autocomplete="given-name"
+          :disabled="submitting"
+        />
+        <label for="firstName">Förnamn</label>
+      </FloatLabel>
+    </div>
 
-      <div class="field" v-if="isRegistering">
-        <FloatLabel variant="on">
-          <label for="lastName">Efternamn</label>
-          <InputText
-            v-model="lastName"
-          />
-        </FloatLabel>
-      </div>
+    <div v-if="isRegistering" class="field">
+      <FloatLabel variant="on">
+        <InputText
+          id="lastName"
+          v-model="lastName"
+          autocomplete="family-name"
+          :disabled="submitting"
+        />
+        <label for="lastName">Efternamn</label>
+      </FloatLabel>
+    </div>
 
-      <div class="field">
-          <Password
-            v-if="isRegistering"
-            v-model="password"
-            toggleMask
-            placeholder="Lösenord"
-          />
-          <Password
-            v-else
-            v-model="password"
-            toggleMask
-            :feedback="false"
-            placeholder="Lösenord"
-          />
-      </div>
+    <div class="field">
+      <Password
+        :key="isRegistering ? 'register' : 'login'"
+        v-model="password"
+        inputId="password"
+        aria-label="Lösenord"
+        placeholder="Lösenord"
+        toggleMask
+        :feedback="false"
+        :invalid="passwordInvalid"
+        :disabled="submitting"
+        :inputProps="{
+          autocomplete: isRegistering ? 'new-password' : 'current-password',
+          'aria-describedby': isRegistering ? 'password-hint' : undefined,
+        }"
+      />
+      <small v-if="isRegistering" id="password-hint">{{ passwordRequirements }}</small>
+    </div>
 
-      <div class="login-view-buttons">
-        <Button @click="handleSubmit">{{ isRegistering ? 'Skapa konto' : 'Logga in' }}</Button>
-        <Button
-          class="toggle-button"
-          @click="toggleMode"
-        >
-          {{ isRegistering ? 'Har du redan ett konto?' : 'Skapa ny användare' }}
-        </Button>
-      </div>
-  </div>
+    <div class="login-view-buttons">
+      <Button type="submit" :disabled="submitting || passwordInvalid" :loading="submitting">
+        {{ isRegistering ? 'Skapa konto' : 'Logga in' }}
+      </Button>
+      <Button type="button" class="toggle-button" :disabled="submitting" @click="toggleMode">
+        {{ isRegistering ? 'Har du redan ett konto?' : 'Skapa ny användare' }}
+      </Button>
+    </div>
+  </form>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
-import axios from 'axios'
-import { useAuthStore } from '@/stores/useAuthStore'
-import { hideLoading, showLoading } from '@/stores/useLoadingStore'
-import { useToaster } from '@/stores/useToastStore'
 import { FloatLabel } from 'primevue'
+import authService from '@/services/authService.js'
+import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { useToaster } from '@/stores/useToastStore'
 
-const { showInfoToast, showErrorToast } = useToaster()
-
-const isRegistering = ref(false)
+const router = useRouter()
 const authStore = useAuthStore()
-
+const { showInfoToast, showSuccessToast, showErrorToast } = useToaster()
+const isRegistering = ref(false)
+const submitting = ref(false)
 const firstName = ref('')
 const lastName = ref('')
 const username = ref('')
 const password = ref('')
+const passwordInvalid = computed(
+  () => isRegistering.value && Boolean(password.value) && !isValidNewPassword(password.value),
+)
 
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
-
-const toggleMode = () => {
-  isRegistering.value = !isRegistering.value
-  resetFields()
+const messages = {
+  INVALID_CREDENTIALS: 'Inloggningen misslyckades. Kontrollera dina uppgifter.',
+  INVALID_INPUT: 'Kontrollera att alla uppgifter är korrekt ifyllda.',
+  USERNAME_TAKEN: 'Användarnamnet är redan upptaget.',
+  REGISTRATION_DISABLED: 'Registrering är för närvarande avstängd.',
+  CSRF_INVALID: 'Säkerhetskontrollen behöver förnyas. Försök igen.',
+  UNAUTHORIZED: 'Sessionen har upphört. Försök igen.',
+  NETWORK: 'Det gick inte att kontakta servern. Försök igen.',
 }
 
-const resetFields = () => {
+function toggleMode() {
+  isRegistering.value = !isRegistering.value
   firstName.value = ''
   lastName.value = ''
   username.value = ''
   password.value = ''
 }
 
-const handleSubmit = async () => {
-  if (isRegistering.value) {
-    if (
-      !firstName.value.trim() ||
-      !lastName.value.trim() ||
-      !username.value.trim() ||
-      !password.value.trim()
-    ) {
-      showErrorToast('Alla fält måste fyllas i!')
-      return
-    }
-    try {
-      showLoading()
-      await axios.post(`${apiUrl}/api/users/create`, {
+async function handleSubmit() {
+  if (submitting.value || authStore.pendingLoginId) return
+  const missingNames = isRegistering.value && (!firstName.value.trim() || !lastName.value.trim())
+  const missingPassword = isRegistering.value ? !password.value.trim() : !password.value
+  if (!username.value.trim() || missingPassword || missingNames) {
+    showErrorToast('Alla fält måste fyllas i!')
+    return
+  }
+
+  submitting.value = true
+  try {
+    if (isRegistering.value) {
+      await authService.register({
         firstName: firstName.value,
         lastName: lastName.value,
         username: username.value,
-        password: password.value
+        password: password.value,
       })
-      resetFields()
       toggleMode()
-      showInfoToast('Ett meddelande har skickats till admin för bekräftelse.')
-    } catch (err) {
-      showErrorToast('Misslyckades att skapa användare')
-    } finally {
-      hideLoading()
+      showInfoToast('Kontot är skapat och inväntar godkännande av administratör.')
+      return
     }
-  } else {
-    try {
-      showLoading()
-      await authStore.login({
-        username: username.value,
-        password: password.value
-      })
 
-    } catch (err) {
-      
-    } finally{
-      hideLoading()
+    // Lösenordet ska aldrig skickas som argument till en Pinia-action.
+    const accountId = await authService.login({
+      username: username.value,
+      password: password.value,
+    })
+    username.value = ''
+    authStore.invalidateSession()
+    authStore.pendingLoginId = accountId
+  } catch (error) {
+    if (error.code === 'ERR_CANCELED') return
+    const fallback = isRegistering.value
+      ? 'Det gick inte att skapa kontot.'
+      : 'Inloggningen kunde inte bekräftas. Försök igen.'
+    showErrorToast(messages[error.code] ?? fallback)
+    return
+  } finally {
+    password.value = ''
+    submitting.value = false
+  }
+  await retryLogin()
+}
+
+async function retryLogin() {
+  if (submitting.value || authStore.isLoading || !authStore.pendingLoginId) return
+  submitting.value = true
+  try {
+    const profile = await authStore.restoreSession()
+    if (!profile) {
+      showErrorToast('Sessionen har upphört eller ändrats. Logga in igen.')
+      return
     }
+    await router.replace('/recipes')
+    showSuccessToast('Du är nu inloggad!')
+  } catch (error) {
+    if (error.code !== 'ERR_CANCELED') {
+      showErrorToast(messages[error.code] ?? 'Det gick inte att bekräfta inloggningen.')
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function handleLogout() {
+  if (submitting.value || authStore.isLoading || !authStore.pendingLoginId) return
+  submitting.value = true
+  try {
+    const confirmed = await authStore.logout()
+    showInfoToast(confirmed ? 'Du är nu utloggad.' : 'Sessionen har redan upphört.')
+  } catch {
+    showErrorToast('Utloggningen kunde inte bekräftas. Kontrollera sessionen igen.')
+  } finally {
+    submitting.value = false
   }
 }
 </script>
@@ -147,10 +222,7 @@ const handleSubmit = async () => {
 }
 
 .field {
-  margin-bottom: 1rem;
   width: 100%;
-}
-.field {
   margin-bottom: 1rem;
   display: flex;
   flex-direction: column;
@@ -176,9 +248,8 @@ const handleSubmit = async () => {
   margin-top: 5px;
 }
 
-::v-deep(.p-password),
-::v-deep(.p-password-input) {
+:deep(.p-password),
+:deep(.p-password-input) {
   width: 100%;
 }
-
 </style>

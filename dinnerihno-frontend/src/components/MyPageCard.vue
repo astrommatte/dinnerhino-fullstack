@@ -22,72 +22,94 @@
     </div>
 
     <div class="field">
-        <Password id="password" v-model="user.password" toggleMask placeholder="Lösenord"/>
+      <Password
+        inputId="password"
+        v-model="user.password"
+        toggleMask
+        placeholder="Nytt lösenord"
+        :feedback="false"
+        :invalid="passwordInvalid"
+        :inputProps="{ autocomplete: 'new-password', 'aria-describedby': 'password-hint' }"
+      />
+      <small id="password-hint">
+        Lämna tomt för att behålla nuvarande lösenord. {{ passwordRequirements }}
+      </small>
     </div>
 
     <div class="update-button">
-      <Button icon="pi pi-user-edit" type="submit" label="Uppdatera" />
+      <Button
+        icon="pi pi-user-edit"
+        type="submit"
+        label="Uppdatera"
+        :disabled="submitting || passwordInvalid"
+      />
     </div>
   </form>
 </template>
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
-import axios from 'axios'
+import { useRouter } from 'vue-router'
 import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import Button from 'primevue/button'
-import { useAuthStore } from '@/stores/useAuthStore'
 import { FloatLabel } from 'primevue'
+import userService from '@/services/userService.js'
+import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { useSessionScope } from '@/stores/useSessionScope.js'
 import { useToaster } from '@/stores/useToastStore'
 import { showLoading, hideLoading } from '@/stores/useLoadingStore'
 
-const { showSuccessToast, showErrorToast } = useToaster()
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+const { showSuccessToast, showErrorToast, showInfoToast } = useToaster()
+const { isCurrent, sameSession } = useSessionScope()
+const router = useRouter()
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.user)
-
-// Lokalt redigerbar användare
+const submitting = ref(false)
 const user = ref({
   firstName: '',
   lastName: '',
   username: '',
-  password: ''
+  password: '',
 })
+const passwordInvalid = computed(
+  () => Boolean(user.value.password?.trim()) && !isValidNewPassword(user.value.password),
+)
 
-// Fyll i befintliga användardata vid mount
+function fillProfile({ firstName, lastName, username }) {
+  user.value = { firstName, lastName, username, password: '' }
+}
+
 onMounted(() => {
-  if (currentUser.value) {
-    user.value.firstName = currentUser.value.firstName
-    user.value.lastName = currentUser.value.lastName
-    user.value.username = currentUser.value.username
-  }
+  if (isCurrent() && currentUser.value) fillProfile(currentUser.value)
 })
 
-// Uppdatera användaren
-const updateUser = async () => {
-  const headers = { Authorization: localStorage.getItem('auth') }
-
-  // Skapa payload utan lösenord om det är tomt
-  const payload = {
-    firstName: user.value.firstName,
-    lastName: user.value.lastName,
-    username: user.value.username
-  }
-
-  if (user.value.password && user.value.password.length > 0) {
-    payload.password = user.value.password
-  }
-
+async function updateUser() {
+  if (!isCurrent() || !currentUser.value || submitting.value) return
+  const profile = { ...user.value }
+  const passwordChanged = Boolean(profile.password?.trim())
+  submitting.value = true
+  showLoading()
   try {
-    showLoading()
-    const response = await axios.put(`${apiUrl}/api/users/my-page/${currentUser.value.id}`, payload, { headers })
+    const updated = await userService.updateProfile(currentUser.value.id, profile)
+    if (!sameSession()) return
+    if (authStore.applyUserUpdate(updated, passwordChanged)) {
+      showInfoToast('Din profil är uppdaterad. Logga in igen med dina nya uppgifter.')
+      await router.replace('/login')
+      return
+    }
+    if (!isCurrent()) return
+    fillProfile(updated)
     showSuccessToast('Din profil är uppdaterad!')
-    authStore.setUser(response.data) // Om du har en metod i din store
-    user.value.password = '' // Töm lösenordet lokalt efter update
   } catch (error) {
-    showErrorToast('Gick inte att uppdatera')
+    if (!isCurrent() || error.code === 'ERR_CANCELED' || error.code === 'UNAUTHORIZED') return
+    showErrorToast(
+      error.code === 'CONFLICT' ? 'Användarnamnet är redan upptaget.' : 'Gick inte att uppdatera',
+    )
   } finally {
+    user.value.password = ''
+    submitting.value = false
     hideLoading()
   }
 }

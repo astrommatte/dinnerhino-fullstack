@@ -1,47 +1,178 @@
-// stores/useRecipeStore.js
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
-import jsPDF from 'jspdf';
-import { useShoppingListStore } from './useShoppingListStore';
+import { computed, ref, watch } from 'vue'
+import jsPDF from 'jspdf'
+import { isId, isText } from '../services/serviceUtils.js'
+import { useAccountList } from './useAccountList.js'
+import { useAuthStore } from './useAuthStore.js'
+
+function validSelection(recipe) {
+  return (
+    isId(recipe?.id) &&
+    typeof recipe.name === 'string' &&
+    typeof recipe.description === 'string' &&
+    typeof recipe.submitted === 'boolean' &&
+    Array.isArray(recipe.ingredients) &&
+    recipe.ingredients.every(
+      (item) =>
+        isText(item?.name) &&
+        typeof item.quantity === 'string' &&
+        typeof item.isAlreadyAtHome === 'boolean',
+    )
+  )
+}
 
 export const useRecipeStore = defineStore('recipe', () => {
+  const auth = useAuthStore()
   const recipes = ref([])
   const currentIndex = ref(0)
   const loopEvent = ref(0)
+  const { items: likedRecipes, refresh: refreshSelections } = useAccountList(
+    'likedRecipes',
+    validSelection,
+  )
+  const pendingRecipes = computed(() => likedRecipes.value.filter((recipe) => !recipe.submitted))
+  const submittedRecipes = computed(() => likedRecipes.value.filter((recipe) => recipe.submitted))
 
-  const likedRecipes = ref(JSON.parse(localStorage.getItem('likedRecipes') || '[]'))
+  watch(
+    () => auth.sessionVersion,
+    () => {
+      recipes.value = []
+      currentIndex.value = 0
+      loopEvent.value = 0
+    },
+    { flush: 'sync' },
+  )
 
-  watch(likedRecipes, (newVal) => {
-    localStorage.setItem('likedRecipes', JSON.stringify(newVal))
-  }, { deep: true })
+  const atHome = computed(() => {
+    const names = new Set()
+    for (const recipe of submittedRecipes.value) {
+      for (const item of recipe.ingredients) {
+        if (item.isAlreadyAtHome) names.add(item.name.toLowerCase())
+      }
+    }
+    return names
+  })
 
-  const setRecipes = (newRecipes) => {
+  function isMarkedAsAtHome(name) {
+    return atHome.value.has(name.toLowerCase())
+  }
+
+  function restoreMarks(recipe, selection) {
+    const marked = new Set(
+      selection?.ingredients
+        .filter((item) => item.isAlreadyAtHome)
+        .map((item) => item.name.toLowerCase()),
+    )
+    for (const item of recipe.ingredients) item.isAlreadyAtHome = marked.has(item.name.toLowerCase())
+  }
+
+  // Synka korten när en annan flik ändrar valen eller när en lista rensas.
+  watch(
+    likedRecipes,
+    (selections, previous) => {
+      const current = new Map(selections.map((item) => [item.id, item]))
+      const old = new Set(previous.map((item) => item.id))
+      for (const recipe of recipes.value) {
+        if (current.has(recipe.id) || old.has(recipe.id)) restoreMarks(recipe, current.get(recipe.id))
+      }
+    },
+    { flush: 'sync' },
+  )
+
+  function setRecipes(newRecipes) {
+    refreshSelections()
+    const selections = new Map(likedRecipes.value.map((item) => [item.id, item]))
+    for (const recipe of newRecipes) {
+      if (selections.has(recipe.id)) restoreMarks(recipe, selections.get(recipe.id))
+    }
     recipes.value = shuffle(newRecipes)
     currentIndex.value = 0
   }
 
-  const likeCurrentRecipe = () => {
-    likedRecipes.value.push(recipes.value[currentIndex.value])
+  function selectedIngredients(recipe) {
+    return recipe.ingredients.map(({ name, quantity, isAlreadyAtHome }) => ({
+      name,
+      quantity,
+      isAlreadyAtHome: !!isAlreadyAtHome,
+    }))
+  }
+
+  function toggleAtHome(ingredient) {
+    if (!auth.isLoggedIn) return
+    refreshSelections()
+    const recipe = recipes.value[currentIndex.value]
+    if (!recipe?.ingredients.includes(ingredient)) return
+    const selection = likedRecipes.value.find((item) => item.id === recipe.id)
+    if (selection?.submitted) return
+    ingredient.isAlreadyAtHome = !ingredient.isAlreadyAtHome
+    if (selection) selection.ingredients = selectedIngredients(recipe)
+  }
+
+  function copySelection(recipe) {
+    const { id, name, description } = recipe
+    return { id, name, description, submitted: false, ingredients: selectedIngredients(recipe) }
+  }
+
+  function likeCurrentRecipe() {
+    const recipe = recipes.value[currentIndex.value]
+    if (!recipe || !auth.isLoggedIn) return false
+    refreshSelections()
+    const alreadySelected = likedRecipes.value.some((item) => item.id === recipe.id)
+    if (!alreadySelected) likedRecipes.value.push(copySelection(recipe))
+    nextRecipe()
+    return !alreadySelected
+  }
+
+  function removePending(id) {
+    refreshSelections()
+    const kept = likedRecipes.value.filter((recipe) => recipe.id !== id || recipe.submitted)
+    if (kept.length !== likedRecipes.value.length) likedRecipes.value = kept
+  }
+
+  function snapshotPending(id) {
+    refreshSelections()
+    const selection = pendingRecipes.value.find((recipe) => recipe.id === id)
+    if (selection) return copySelection(selection)
+  }
+
+  function markSubmitted(id, sent) {
+    if (!auth.isLoggedIn) return
+    refreshSelections()
+    const current = [...likedRecipes.value]
+    const index = current.findIndex((recipe) => recipe.id === id)
+    const selection = sent ?? current[index]
+    if (!selection || selection.id !== id) return
+    // En annan flik kan ha tagit bort valet medan servern tog emot det.
+    const confirmed = { ...selection, submitted: true }
+    if (index < 0) current.push(confirmed)
+    else current[index] = confirmed
+    likedRecipes.value = current
+  }
+
+  function clearSubmitted() {
+    refreshSelections()
+    likedRecipes.value = likedRecipes.value.filter((recipe) => !recipe.submitted)
+  }
+
+  function skipCurrentRecipe() {
     nextRecipe()
   }
 
-  const skipCurrentRecipe = () => {
-    nextRecipe()
-  }
-
-  const nextRecipe = () => {
-    if (currentIndex.value < recipes.value.length - 1) {
-      currentIndex.value++
-    } else {
-      startOver()
-    }
+  function nextRecipe() {
+    if (currentIndex.value < recipes.value.length - 1) currentIndex.value++
+    else startOver()
   }
 
   function reset() {
-    currentIndex.value = 0
-    likedRecipes.value = []
-    localStorage.removeItem('likedRecipes')
+    // Avbryt bara val som ännu inte har skickats till handlingslistan.
+    refreshSelections()
+    likedRecipes.value = submittedRecipes.value
     recipes.value = shuffle(recipes.value)
+    const confirmed = new Set(submittedRecipes.value.map((recipe) => recipe.id))
+    for (const recipe of recipes.value) {
+      if (confirmed.has(recipe.id)) continue
+      for (const item of recipe.ingredients) item.isAlreadyAtHome = false
+    }
     currentIndex.value = 0
     loopEvent.value = 0
   }
@@ -56,9 +187,8 @@ export const useRecipeStore = defineStore('recipe', () => {
     return [...array].sort(() => Math.random() - 0.5)
   }
 
-    function downloadAllRecipesPDF(recipes) {
+  function downloadAllRecipesPDF(recipes) {
     const doc = new jsPDF()
-    const shoppingListStore = useShoppingListStore()
 
     let yOffset = 20
     const pageHeight = 280
@@ -89,7 +219,7 @@ export const useRecipeStore = defineStore('recipe', () => {
       yOffset += lineHeight
 
       const filteredIngredients = (recipe.ingredients || []).filter((ingredient) => {
-        return !shoppingListStore.isMarkedAsAtHome(ingredient.name)
+        return !isMarkedAsAtHome(ingredient.name)
       })
 
       if (filteredIngredients.length === 0) {
@@ -113,7 +243,10 @@ export const useRecipeStore = defineStore('recipe', () => {
       doc.text('Beskrivning:', marginX, yOffset)
       yOffset += lineHeight
 
-      const splitDescription = doc.splitTextToSize(recipe.description || 'Ingen beskrivning angiven', 180)
+      const splitDescription = doc.splitTextToSize(
+        recipe.description || 'Ingen beskrivning angiven',
+        180,
+      )
       doc.text(splitDescription, marginX, yOffset)
       yOffset += lineHeight * splitDescription.length
 
@@ -130,8 +263,6 @@ export const useRecipeStore = defineStore('recipe', () => {
     const marginX = 10
     const lineHeight = 7
 
-    const shoppingListStore = useShoppingListStore()
-
     doc.setFontSize(16)
     doc.text(recipe.name || 'Unnamed recipe', marginX, yOffset)
     yOffset += lineHeight + 3
@@ -142,7 +273,7 @@ export const useRecipeStore = defineStore('recipe', () => {
 
     if (recipe.ingredients && recipe.ingredients.length > 0) {
       const filteredIngredients = recipe.ingredients.filter((ingredient) => {
-        return !shoppingListStore.isMarkedAsAtHome(ingredient.name)
+        return !isMarkedAsAtHome(ingredient.name)
       })
 
       if (filteredIngredients.length === 0) {
@@ -171,7 +302,10 @@ export const useRecipeStore = defineStore('recipe', () => {
     doc.text('Beskrivning:', marginX, yOffset)
     yOffset += lineHeight
 
-    const splitDescription = doc.splitTextToSize(recipe.description || 'Ingen beskrivning angiven', 180)
+    const splitDescription = doc.splitTextToSize(
+      recipe.description || 'Ingen beskrivning angiven',
+      180,
+    )
     doc.text(splitDescription, marginX, yOffset)
 
     const safeName = (recipe.name || 'Recept').replace(/[^a-z0-9_\-åäö ]/gi, '_')
@@ -182,6 +316,15 @@ export const useRecipeStore = defineStore('recipe', () => {
     recipes,
     currentIndex,
     likedRecipes,
+    pendingRecipes,
+    submittedRecipes,
+    refreshSelections,
+    toggleAtHome,
+    removePending,
+    snapshotPending,
+    markSubmitted,
+    isMarkedAsAtHome,
+    clearSubmitted,
     loopEvent,
     setRecipes,
     likeCurrentRecipe,

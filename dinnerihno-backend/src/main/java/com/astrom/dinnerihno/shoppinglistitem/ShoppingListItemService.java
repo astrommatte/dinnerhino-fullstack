@@ -7,6 +7,7 @@ import com.astrom.dinnerihno.recipe.RecipeRepository;
 import com.astrom.dinnerihno.user.User;
 import com.astrom.dinnerihno.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -19,7 +20,9 @@ public class ShoppingListItemService {
     private final UserRepository userRepository;
     private final DtoMapper dtoMapper;
 
-    public void addRecipeToShoppingList(Long recipeId, User currentUser) {
+    public void addRecipeToShoppingList(Long recipeId, Long userId) {
+        User currentUser = userRepository.findById(userId)
+                .orElseThrow(() -> new RuntimeException("User not found"));
         Recipe recipe = recipeRepository.findById(recipeId)
                 .orElseThrow(() -> new RuntimeException("Recipe not found"));
 
@@ -37,33 +40,30 @@ public class ShoppingListItemService {
         }
     }
 
-    public List<ShoppingListItemDTO> getShoppingListDto(String username) {
-        User user = userRepository.findByUsernameIgnoreCase(username)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-
-        return shoppingListRepository.findByUser(user).stream()
+    public List<ShoppingListItemDTO> getShoppingListDto(Long userId) {
+        return shoppingListRepository.findByUserId(userId).stream()
                 .map(dtoMapper::toShoppingListItemDto)
                 .toList();
     }
 
-    public void removeShoppingListItem(Long itemId, String username) {
+    private ShoppingListItem getOwnedItem(Long itemId, Long userId) {
         ShoppingListItem item = shoppingListRepository.findById(itemId)
                 .orElseThrow(() -> new RuntimeException("Item not found"));
 
-        if (!item.getUser().getUsername().equals(username)) {
-            throw new RuntimeException("You can only delete your own items");
+        User owner = item.getUser();
+        if (userId == null || owner == null || !userId.equals(owner.getId())) {
+            throw new AccessDeniedException("You can only manage your own items");
         }
+        return item;
+    }
 
+    public void removeShoppingListItem(Long itemId, Long userId) {
+        ShoppingListItem item = getOwnedItem(itemId, userId);
         shoppingListRepository.delete(item);
     }
 
-    public ShoppingListItemDTO updateItem(Long itemId, ShoppingListItemCreateDTO dto, String username) {
-        ShoppingListItem item = shoppingListRepository.findById(itemId)
-                .orElseThrow(() -> new RuntimeException("Item not found"));
-
-        if (!item.getUser().getUsername().equals(username)) {
-            throw new RuntimeException("You can only update your own items");
-        }
+    public ShoppingListItemDTO updateItem(Long itemId, ShoppingListItemCreateDTO dto, Long userId) {
+        ShoppingListItem item = getOwnedItem(itemId, userId);
 
         item.setIngredientName(dto.getIngredientName());
         item.setQuantity(dto.getQuantity());
@@ -73,8 +73,8 @@ public class ShoppingListItemService {
         return dtoMapper.toShoppingListItemDto(item);
     }
 
-    public void clearShoppingList(String username) {
-        List<ShoppingListItem> items = shoppingListRepository.findByUserUsername(username);
+    public void clearShoppingList(Long userId) {
+        List<ShoppingListItem> items = shoppingListRepository.findByUserId(userId);
         shoppingListRepository.deleteAll(items);
     }
 }

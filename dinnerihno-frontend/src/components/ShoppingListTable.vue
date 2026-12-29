@@ -1,66 +1,73 @@
 <template>
   <div>
-    <Panel header="Valda recept">
+    <Panel v-if="recipeStore.submittedRecipes.length" header="Valda recept">
       <ul class="liked-recipes-list">
-        <li v-for="recipe in recipeStore.likedRecipes" :key="recipe.id">
+        <li v-for="recipe in recipeStore.submittedRecipes" :key="recipe.id">
           {{ recipe.name }}
-          <Button 
-            icon="pi pi-download" 
-            @click="() => downloadRecipe(recipe)" 
+          <Button
+            icon="pi pi-download"
+            @click="() => downloadRecipe(recipe)"
             class="download-btn"
           />
         </li>
       </ul>
       <div class="download-all-btn-container">
-      <Button 
-        icon="pi pi-download" 
-        label="Ladda ner alla"
-        @click="downloadAllRecipes"
-        class="download-all-btn"
-      />
+        <Button
+          icon="pi pi-download"
+          label="Ladda ner alla"
+          @click="downloadAllRecipes"
+          class="download-all-btn"
+        />
       </div>
       <small>*Ladda ner alla recept, eller enstaka.</small>
-
     </Panel>
 
     <Panel header="Ingredienser">
       <ul class="shopping-list">
         <li
-          v-for="(item, index) in sortedShoppingList"
-          :key="index"
-          :class="{ completed: isMarkedAsAtHome(item.ingredientName) || completedItems.has(index) }"
-          @click="toggleItem(index)"
+          v-for="item in sortedShoppingList"
+          :key="item.id"
+          :class="{
+            completed:
+              recipeStore.isMarkedAsAtHome(item.ingredientName) ||
+              shoppingListStore.completedItems.includes(item.id),
+          }"
+          @click="shoppingListStore.toggleItem(item.id)"
         >
           {{ item.ingredientName }} – <em>{{ item.quantity }}</em>
         </li>
       </ul>
       <div class="delete-button">
-        <Button v-tooltip="'Tar bort hela listan'" @click="deleteShoppingList">Ta bort hela listan</Button>
+        <Button
+          v-tooltip="'Tar bort hela listan'"
+          :disabled="shoppingListStore.updating"
+          @click="deleteShoppingList"
+          >Ta bort hela listan</Button
+        >
       </div>
     </Panel>
   </div>
 </template>
 
 <script setup>
-import axios from 'axios';
-import { ref, computed, onMounted, watch } from 'vue';
-import { useShoppingListStore } from '@/stores/useShoppingListStore';
-import { useRecipeStore } from '@/stores/useRecipeStore';
-import { useToaster } from '@/stores/useToastStore';
-import { hideLoading, showLoading } from '@/stores/useLoadingStore'
-import { useConfirmationStore } from '@/stores/useConfirmationStore';
+import { computed, watch } from 'vue'
 import { Panel } from 'primevue'
+import shoppingListService from '@/services/shoppingListService.js'
+import { useShoppingListStore } from '@/stores/useShoppingListStore'
+import { useRecipeStore } from '@/stores/useRecipeStore'
+import { useSessionScope } from '@/stores/useSessionScope.js'
+import { useToaster } from '@/stores/useToastStore'
+import { hideLoading, showLoading } from '@/stores/useLoadingStore'
+import { useConfirmationStore } from '@/stores/useConfirmationStore'
 
 const confirmationStore = useConfirmationStore()
-const { showSuccessToast, showErrorToast } = useToaster()
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+const { showSuccessToast, showErrorToast, showInfoToast } = useToaster()
 const recipeStore = useRecipeStore()
-const { isMarkedAsAtHome } = useShoppingListStore()
 const shoppingListStore = useShoppingListStore()
-const completedItems = ref(new Set())
+const { signal, isCurrent, sameSession } = useSessionScope()
 
 function downloadAllRecipes() {
-  recipeStore.downloadAllRecipesPDF(recipeStore.likedRecipes)
+  recipeStore.downloadAllRecipesPDF(recipeStore.submittedRecipes)
 }
 
 function downloadRecipe(recipe) {
@@ -69,66 +76,53 @@ function downloadRecipe(recipe) {
 
 const sortedShoppingList = computed(() => {
   return [...shoppingListStore.ingredients].sort((a, b) =>
-    a.ingredientName.localeCompare(b.ingredientName, 'sv')
+    a.ingredientName.localeCompare(b.ingredientName, 'sv'),
   )
 })
 
-async function deleteShoppingList() {
+// Bekräftelsen gäller den lista som visades när användaren öppnade dialogen.
+let listVersion = 0
+watch(
+  [() => JSON.stringify(recipeStore.submittedRecipes), () => shoppingListStore.ingredients],
+  () => {
+    listVersion++
+  },
+  { flush: 'sync' },
+)
+
+function deleteShoppingList() {
+  if (!isCurrent() || shoppingListStore.updating) return
+  const confirmedVersion = listVersion
   confirmationStore.confirm2(async () => {
+    if (!isCurrent() || shoppingListStore.updating) return
+    shoppingListStore.updating = true
+    showLoading()
     try {
-      showLoading()
-      await axios.delete(`${apiUrl}/api/shopping-list/clear`, {
-        headers: { Authorization: localStorage.getItem('auth') }
+      await shoppingListStore.withShoppingListLock(signal, async () => {
+        if (!isCurrent()) return
+        // En annan flik kan ha hunnit skriva medan vi väntade på låset.
+        recipeStore.refreshSelections()
+        if (listVersion !== confirmedVersion) {
+          showInfoToast(
+            'Handlingslistan ändrades. Rensningen avbröts. Kontrollera listan och bekräfta på nytt.',
+          )
+          return
+        }
+        await shoppingListService.clearShoppingList()
+        if (!sameSession()) return
+        shoppingListStore.setShoppingList([])
+        recipeStore.clearSubmitted()
+        if (isCurrent()) showSuccessToast('Handlingslistan är borttagen.')
       })
-      showSuccessToast('Handlingslistan borttagen!')
-
-    } catch (err) {
-      showErrorToast('Gick ej att ta bort/nollställa handlingslistan!')
+    } catch (error) {
+      if (!isCurrent() || error.code === 'ERR_CANCELED' || error.code === 'UNAUTHORIZED') return
+      showErrorToast('Det gick inte att bekräfta att handlingslistan tagits bort.')
     } finally {
-      shoppingListStore.setShoppingList([])
-      shoppingListStore.setOverriddenItems([])
-
-      localStorage.removeItem('overriddenItems')
-      localStorage.removeItem('completedItems')
-      
-      recipeStore.reset()
-      completedItems.value = new Set()
+      if (sameSession()) shoppingListStore.updating = false
       hideLoading()
     }
   })
 }
-
-const toggleItem = (index) => {
-  if (completedItems.value.has(index)) {
-    completedItems.value.delete(index)
-  } else {
-    completedItems.value.add(index)
-  }
-  // Triggera reaktivitet på Set
-  completedItems.value = new Set(completedItems.value)
-}
-
-onMounted(() => {
-  const saved = localStorage.getItem('completedItems')
-  if (saved) {
-    try {
-      const parsed = JSON.parse(saved)
-      completedItems.value = new Set(parsed)
-    } catch {
-      completedItems.value = new Set()
-    }
-  }
-})
-
-// Spara till localStorage varje gång completedItems ändras
-watch(
-  completedItems,
-  (newVal) => {
-    // Spara som array (Set kan ej sparas direkt)
-    localStorage.setItem('completedItems', JSON.stringify([...newVal]))
-  },
-  { deep: true }
-)
 </script>
 
 <style scoped>

@@ -1,74 +1,148 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-import axios from 'axios'
-import router from '@/router'
-import { useToaster } from '@/stores/useToastStore.js'
+import { computed, ref, watch } from 'vue'
+import authService, { authError, userProfile } from '../services/authService.js'
 
-export const useAuthStore = defineStore('auth', () => {
-  const auth = ref(localStorage.getItem('auth') || null)
-  const user = ref(localStorage.getItem('currentUser') ? JSON.parse(localStorage.getItem('currentUser')) : null)
-  const { showErrorToast, showSuccessToast } = useToaster()
-  const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
-
-  const isLoggedIn = computed(() => !!auth.value)
-  const isAdmin = computed(() => user.value?.roles?.includes('ROLE_ADMIN'))
-
-  const setUser = (userData) => {
-    user.value = userData
-  }
-  
-  const setAuth = (authHeader, userData) => {
-    auth.value = authHeader
-    user.value = userData
-
-    localStorage.setItem('auth', authHeader)
-    localStorage.setItem('currentUser', JSON.stringify(userData))
-  }
-
-  const logout = () => {
-    auth.value = null
-    user.value = null
-    localStorage.removeItem('auth')
-    localStorage.removeItem('currentUser')
-  }
-
-  const encodeBase64Utf8 = (str) => {
-    const bytes = new TextEncoder().encode(str)   // konverterar till UTF-8 bytes
-    let binary = ''
-    bytes.forEach((b) => binary += String.fromCharCode(b))
-    return btoa(binary)
-  }
-  
-  const login = async (values) => {
+function removeLegacyAuth(storage) {
+  for (const key of ['auth', 'currentUser']) {
     try {
-      const authHeader = 'Basic ' + encodeBase64Utf8(`${values.username}:${values.password}`)
-  
-      const meRes = await axios.get(`${apiUrl}/api/auth/me`, {
-        headers: { Authorization: authHeader }
-      })
-  
-      user.value = meRes.data
-  
-      localStorage.setItem('auth', authHeader)
-      localStorage.setItem('currentUser', JSON.stringify(meRes.data))
-  
-      window.dispatchEvent(new CustomEvent('auth-change', { detail: meRes.data }))
-      showSuccessToast('Du är nu inloggad!')
-      router.push('/recipes')
-    } catch (err) {
-      showErrorToast('Inloggning misslyckad')
+      const target = storage ?? globalThis.localStorage
+      target?.removeItem(key)
+    } catch {
+      // Webbläsaren kan blockera åtkomst till localStorage.
     }
   }
+}
 
-  return {
-    auth,
-    user,
-    isLoggedIn,
-    isAdmin,
-    setAuth,
-    logout,
-    login,
-    setUser,
-  }
-})
+export function createAuthStore(service = authService, storage) {
+  return defineStore('auth', () => {
+    removeLegacyAuth(storage)
 
+    const user = ref(null)
+    const pendingLoginId = ref(null)
+    const retryPath = ref(null)
+    const isInitialized = ref(false)
+    const isLoading = ref(false)
+    const isLoggedIn = computed(() => user.value !== null)
+    const isAdmin = computed(() => user.value?.role === 'ADMIN')
+    const sessionVersion = ref(0)
+    const checkingTab = ref(false)
+    // Även /auth/me kan byta konto eller roll utan ett lokalt inloggningsanrop.
+    watch(
+      [() => user.value?.id, () => user.value?.role],
+      (_, [previousId]) => {
+        checkingTab.value = false
+        sessionVersion.value++
+        if (previousId) service.clearSession()
+      },
+      { flush: 'sync' },
+    )
+
+    let restoring = null
+    let loggingOut = false
+
+    function stopRestore() {
+      restoring = null
+      isLoading.value = loggingOut
+    }
+
+    function invalidateSession() {
+      stopRestore()
+      user.value = null
+      pendingLoginId.value = null
+      retryPath.value = null
+      isInitialized.value = true
+    }
+
+    function setUser(profile) {
+      if (loggingOut || !user.value || profile?.id !== user.value.id) return
+      const { username, firstName, lastName } = profile
+      const updated = userProfile({ ...user.value, username, firstName, lastName })
+      stopRestore()
+      user.value = updated
+    }
+
+    function applyUserUpdate(profile, passwordChanged) {
+      if (!user.value || user.value.id !== profile.id) return false
+      if (profile.username !== user.value.username || passwordChanged || !profile.active) {
+        invalidateSession()
+        service.notifySessionChange()
+        return true
+      }
+      setUser(profile)
+      return false
+    }
+
+    async function readSession() {
+      try {
+        return userProfile(await service.me())
+      } catch (error) {
+        if (error?.code === 'UNAUTHORIZED') return null
+        throw authError(error?.code)
+      }
+    }
+
+    function restoreSession() {
+      if (loggingOut) return Promise.reject(authError('ERR_CANCELED'))
+      if (restoring) return restoring
+
+      isLoading.value = true
+      const pending = readSession()
+        .then((profile) => {
+          // En senare utloggning eller profiländring har företräde framför ett äldre svar.
+          if (restoring !== pending) return null
+          // Cookien kan ha bytts i en annan flik efter att inloggningen godkändes.
+          if (profile && pendingLoginId.value !== null && profile.id !== pendingLoginId.value) {
+            service.clearSession()
+            invalidateSession()
+            return null
+          }
+          pendingLoginId.value = null
+          user.value = profile
+          isInitialized.value = true
+          return user.value
+        })
+        .finally(() => {
+          if (restoring === pending) stopRestore()
+        })
+      restoring = pending
+      return pending
+    }
+
+    async function logout() {
+      if (loggingOut) throw authError('ERR_CANCELED')
+      loggingOut = true
+      stopRestore()
+      try {
+        await service.logout()
+        invalidateSession()
+        return true
+      } catch (error) {
+        if (error?.code !== 'UNAUTHORIZED') throw authError(error?.code)
+        invalidateSession()
+        return false
+      } finally {
+        loggingOut = false
+        isLoading.value = false
+      }
+    }
+
+    return {
+      user,
+      pendingLoginId,
+      retryPath,
+      sessionVersion,
+      checkingTab,
+      applyUserUpdate,
+      isLoggedIn,
+      isAdmin,
+      isLoading,
+      isInitialized,
+      restoreSession,
+      setUser,
+      invalidateSession,
+      logout,
+    }
+  })
+}
+
+export const useAuthStore = createAuthStore()

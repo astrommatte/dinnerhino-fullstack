@@ -17,24 +17,31 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
-import axios from 'axios'
+import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import UserListTable from '@/components/UserListTable.vue'
 import UserForm from '@/components/UserForm.vue'
 import RecipeListTable from '@/components/RecipeListTable.vue'
+import userService from '@/services/userService.js'
+import recipeService from '@/services/recipeService.js'
+import { useAuthStore } from '@/stores/useAuthStore'
+import { useSessionScope } from '@/stores/useSessionScope.js'
 import { useUserListStore } from '@/stores/useUserStore'
 import { useConfirmationStore } from '@/stores/useConfirmationStore'
-import { useRecipeStore } from '../stores/useRecipeStore'
+import { useRecipeStore } from '@/stores/useRecipeStore'
 import { useToaster } from '@/stores/useToastStore'
 
-const { showSuccessToast, showErrorToast } = useToaster()
+const { showSuccessToast, showErrorToast, showInfoToast } = useToaster()
+const { signal, isCurrent, sameSession } = useSessionScope()
+const router = useRouter()
+const authStore = useAuthStore()
 const confirmationStore = useConfirmationStore()
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 const userStore = useUserListStore()
 const recipeStore = useRecipeStore()
 
 const editDialogVisible = ref(false)
 const editUser = ref({})
+let latestUserRequest = 0
 
 function openEditDialog(user) {
   editUser.value = { ...user }
@@ -45,73 +52,79 @@ function cancelEdit() {
   editDialogVisible.value = false
 }
 
-async function saveEdit(user) {
-  try {
-    await axios.put(`${apiUrl}/api/users/${user.id}`, user, {
-      headers: { Authorization: localStorage.getItem('auth') }
-    })
-    showSuccessToast('Användare uppdaterad!')
-    editDialogVisible.value = false
-    await fetchUsers()
-  } catch (err) {
-    showErrorToast('Kunde inte uppdatera användaren.')
+function reportError(error, message) {
+  if (isCurrent() && error.code !== 'ERR_CANCELED' && error.code !== 'UNAUTHORIZED') {
+    showErrorToast(message)
   }
 }
 
-async function deleteUser(user) {
+async function updateUser(save, passwordChanged) {
+  if (!isCurrent()) return
+  try {
+    const updated = await save()
+    // Ändringar av det egna kontot gäller även om administratören har lämnat vyn.
+    if (!sameSession()) return
+    if (authStore.applyUserUpdate(updated, passwordChanged)) {
+      showInfoToast('Ditt konto har uppdaterats. Logga in igen.')
+      await router.replace('/login')
+      return
+    }
+    if (!isCurrent()) return
+    showSuccessToast('Användare uppdaterad!')
+    await fetchUsers()
+  } catch (error) {
+    reportError(error, 'Kunde inte uppdatera användaren.')
+  }
+}
+
+function saveEdit(user) {
+  if (!isCurrent()) return
+  editDialogVisible.value = false
+  return updateUser(() => userService.updateUser(user.id, user), Boolean(user.password?.trim()))
+}
+
+function deleteUser(user) {
+  if (!isCurrent()) return
   confirmationStore.confirmDeleteUser(user, async () => {
+    if (!isCurrent()) return
     try {
-      await axios.delete(`${apiUrl}/api/users/${user.id}`, {
-        headers: { Authorization: localStorage.getItem('auth') }
-      })
-      await fetchUsers()
+      await userService.deleteUser(user.id)
+      if (!isCurrent()) return
       showSuccessToast('Användaren är nu borttagen!')
-    } catch (err) {
-      showErrorToast('Kunde inte ta bort användaren.')
+      await fetchUsers()
+    } catch (error) {
+      reportError(error, 'Kunde inte ta bort användaren.')
     }
   })
 }
 
-async function toggleActive(user) {
-  confirmationStore.confirmActivateToggleUser(user, async () => {
-
-  try {
-    await axios.put(`${apiUrl}/api/users/${user.id}/active`, { active: !user.active }, {
-      headers: { Authorization: localStorage.getItem('auth') }
-    })
-
-    showSuccessToast('Användaren uppdaterad!')
-    await fetchUsers()
-  } catch (err) {
-    showErrorToast('Kunde inte uppdatera användaren.')
-  }
-  })
+function toggleActive(user) {
+  if (!isCurrent()) return
+  confirmationStore.confirmActivateToggleUser(user, () =>
+    updateUser(() => userService.updateActiveStatus(user.id, !user.active), false),
+  )
 }
 
 async function fetchUsers() {
+  if (!isCurrent()) return
+  const request = ++latestUserRequest
   try {
-    const res = await axios.get(`${apiUrl}/api/users`, {
-      headers: { Authorization: localStorage.getItem('auth') }
-    })
-    userStore.setUserList(res.data)
-
-  } catch (err) {
-    showErrorToast('Gick inte att hämta användare')
+    const users = await userService.getAllUsers({ signal })
+    if (isCurrent() && request === latestUserRequest) userStore.setUserList(users)
+  } catch (error) {
+    if (request === latestUserRequest) reportError(error, 'Gick inte att hämta användare')
   }
 }
 
-const fetchRecipes = async () => {
-
+async function fetchRecipes() {
+  if (!isCurrent()) return
   try {
-    const res = await axios.get(`${apiUrl}/api/recipes`, {
-      headers: { Authorization: localStorage.getItem('auth') }
-    })
+    const recipes = await recipeService.getAllRecipes({ signal })
+    if (!isCurrent()) return
+    recipeStore.setRecipes(recipes)
     showSuccessToast('Alla recept hämtade')
-    recipeStore.setRecipes(res.data)
-  } catch (err) {
-    showErrorToast('Kunde inte hämta recept')
-  } finally {
-
+  } catch (error) {
+    reportError(error, 'Kunde inte hämta recept')
   }
 }
 
