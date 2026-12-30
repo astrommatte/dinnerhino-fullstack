@@ -118,7 +118,7 @@ test('admin and personal updates send different fields and never return password
   assert.deepEqual(JSON.parse(calls[4].data), { ...profile, password })
 })
 
-test('both recipe lists preserve legacy names and servings and normalize null text', async () => {
+test('both recipe lists preserve legacy data and report skipped recipes', async () => {
   const valid = { ...recipe, servings: 2_147_483_647 }
   const empty = { ...recipe, id: 12, name: '', servings: -1 }
   const blank = {
@@ -127,17 +127,37 @@ test('both recipe lists preserve legacy names and servings and normalize null te
     name: '  ',
     servings: -2_147_483_648,
     description: null,
-    ingredients: [{ id: 14, name: 'Salt', quantity: null }],
+    createdByUsername: null,
+    createdByFullname: '  ',
+    ingredients: [
+      { id: 14, name: 'Salt', quantity: null },
+      { id: 15, name: '  ', quantity: null },
+      { id: 16, name: null, quantity: ' ' },
+    ],
   }
-  const data = [valid, empty, blank]
+  const incomplete = {
+    ...recipe,
+    id: 17,
+    ingredients: [...recipe.ingredients, { id: 18, name: '  ', quantity: '2' }],
+  }
+  const data = [valid, null, empty, incomplete, blank]
   const expected = [
     valid,
     empty,
-    { ...blank, description: '', ingredients: [{ id: 14, name: 'Salt', quantity: '' }] },
+    {
+      ...blank,
+      description: '',
+      createdByUsername: '',
+      createdByFullname: '',
+      ingredients: [{ id: 14, name: 'Salt', quantity: '' }],
+    },
   ]
   const { recipes } = setup({ data: structuredClone(data) }, { data: structuredClone(data) })
-  assert.deepEqual(await recipes.getAllRecipes(), expected)
-  assert.deepEqual(await recipes.getMyRecipes(), expected)
+  const skipped = []
+  const options = { onSkipped: (count) => skipped.push(count) }
+  assert.deepEqual(await recipes.getAllRecipes(options), expected)
+  assert.deepEqual(await recipes.getMyRecipes(options), expected)
+  assert.deepEqual(skipped, [2, 2])
 })
 
 test('invalid images leave both recipe lists and updated recipe details intact', async () => {
@@ -196,14 +216,26 @@ test('recipe writes omit owner, image, ingredient IDs and blank ingredients', as
 
 test('image uploads and shopping list writes share one CSRF token', async () => {
   const { images, shopping, calls } = setup(
-    { data: [{ ...item, user }] },
+    {
+      data: [
+        { ...item, id: 12, ingredientName: '  ', quantity: null },
+        { ...item, user },
+        { ...item, id: 13, ingredientName: null, quantity: ' ' },
+        { ...item, id: 14, ingredientName: ' ', quantity: '1 dl' },
+        { ...item, id: 15, ingredientName: null, quantity: '2 g' },
+      ],
+    },
     csrf,
     { data: { ...image, publicId: 'private' } },
     { data: 'Bilden har tagits bort från receptet.' },
     { data: '' },
     { data: '' },
   )
-  assert.deepEqual(await shopping.getShoppingList(), [item])
+  assert.deepEqual(await shopping.getShoppingList(), [
+    item,
+    { ...item, id: 14, ingredientName: '', quantity: '1 dl' },
+    { ...item, id: 15, ingredientName: '', quantity: '2 g' },
+  ])
   assert.deepEqual(await images.uploadImage(file, 9), image)
   assert.equal(await images.deleteRecipeImage(9), undefined)
   assert.equal(await shopping.addRecipe(9), undefined)
@@ -271,7 +303,7 @@ test('unexpected success statuses, HTML and invalid DTOs are rejected', async ()
     [(s) => s.users.updateActiveStatus(7, false), csrf, { data: user }],
     [(s) => s.users.deleteUser(7), csrf, { status: 200 }],
     [(s) => s.users.deleteUser(7), csrf, { status: 204, data: 'unexpected' }],
-    [(s) => s.recipes.getMyRecipes(), { data: [recipe, null] }],
+    [(s) => s.recipes.getMyRecipes(), { data: [null] }],
     [(s) => s.recipes.getAllRecipes(), recipeList({ id: 0 })],
     [(s) => s.recipes.getAllRecipes(), recipeList({ name: null })],
     [(s) => s.recipes.getMyRecipes(), recipeList({ name: 7 })],
@@ -282,6 +314,12 @@ test('unexpected success statuses, HTML and invalid DTOs are rejected', async ()
     [(s) => s.recipes.getMyRecipes(), recipeList({ servings: -2_147_483_649 })],
     [(s) => s.recipes.getMyRecipes(), recipeList({ servings: 2_147_483_648 })],
     [(s) => s.recipes.createRecipe(draft), csrf, { status: 201, data: recipe }],
+    [(s) => s.recipes.createRecipe(draft), csrf, { data: { ...recipe, createdByUsername: null } }],
+    [
+      (s) => s.recipes.updateRecipe(9, draft),
+      csrf,
+      { data: { ...recipe, ingredients: [{ id: 10, name: ' ', quantity: '' }] } },
+    ],
     [(s) => s.recipes.updateRecipe(9, draft), csrf, { data: { ...recipe, id: 10 } }],
     [(s) => s.recipes.deleteRecipe(9), csrf, { status: 200 }],
     [(s) => s.recipes.deleteRecipe(9), csrf, { status: 204, data: 'unexpected' }],

@@ -5,7 +5,7 @@
     <span class="arrow right">➡</span>
   </div>
   <h4 v-if="currentRecipe" class="title-text">
-    Totalt antal recept i databasen: {{ totalAmountOfrecipes }}
+    Antal recept att visa: {{ totalAmountOfrecipes }}
   </h4>
   <div
     class="swipe-card"

@@ -119,10 +119,17 @@ async function fetchUsers() {
 async function fetchRecipes() {
   if (!isCurrent()) return
   try {
-    const recipes = await recipeService.getAllRecipes({ signal })
+    let skipped = 0
+    const recipes = await recipeService.getAllRecipes({
+      signal,
+      onSkipped(count) {
+        skipped = count
+      },
+    })
     if (!isCurrent()) return
     recipeStore.setRecipes(recipes)
-    showSuccessToast('Alla recept hämtade')
+    if (skipped) showInfoToast(`Visar ${recipes.length} av ${recipes.length + skipped} recept.`)
+    else showSuccessToast('Alla recept hämtade')
   } catch (error) {
     reportError(error, 'Kunde inte hämta recept')
   }

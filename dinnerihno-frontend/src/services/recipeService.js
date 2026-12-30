@@ -31,6 +31,21 @@ function recipePayload(input) {
   return { name, description: description ?? '', servings, ingredients: items }
 }
 
+function isBlankText(value) {
+  return value === null || (typeof value === 'string' && value.trim() === '')
+}
+
+function readCreatorText(value, fromList) {
+  if (fromList && isBlankText(value)) return ''
+  requireResponse(isText(value))
+  return value
+}
+
+// Äldre formulär sparade ibland en tom ingrediensrad. En angiven mängd får aldrig tappas.
+function isEmptyIngredient(item) {
+  return isBlankText(item?.name) && isBlankText(item?.quantity)
+}
+
 function readIngredient(data) {
   const { id, name, quantity } = data ?? {}
   requireResponse(isId(id) && isText(name) && isNullableText(quantity))
@@ -38,7 +53,7 @@ function readIngredient(data) {
 }
 
 // Äldre recept kan ha tomma namn eller negativa portionsantal även efter en uppdatering.
-function readRecipe(data) {
+function readRecipe(data, { fromList = false } = {}) {
   const {
     id,
     name,
@@ -54,11 +69,11 @@ function readRecipe(data) {
     isId(id) &&
       isId(createdById) &&
       typeof name === 'string' &&
-      [createdByUsername, createdByFullname].every(isText) &&
       isNullableText(description) &&
       isJavaInt(servings) &&
       Array.isArray(ingredients),
   )
+  const items = fromList ? ingredients.filter((item) => !isEmptyIngredient(item)) : ingredients
   const validImage = readImage(image)
   return {
     id,
@@ -66,9 +81,9 @@ function readRecipe(data) {
     description: description ?? '',
     servings,
     createdById,
-    createdByUsername,
-    createdByFullname,
-    ingredients: ingredients.map(readIngredient),
+    createdByUsername: readCreatorText(createdByUsername, fromList),
+    createdByFullname: readCreatorText(createdByFullname, fromList),
+    ingredients: items.map(readIngredient),
     // Ägaren ska kunna ta bort en äldre bild även om adressen inte går att visa.
     image: validImage,
     ...(image != null && !validImage ? { invalidImage: true } : {}),
@@ -76,10 +91,22 @@ function readRecipe(data) {
 }
 
 export function createRecipeService(client = api) {
-  async function getRecipes(path, options) {
+  async function getRecipes(path, { onSkipped, ...options } = {}) {
     const recipes = await request(() => client.get(path, options))
     requireResponse(Array.isArray(recipes))
-    return recipes.map(readRecipe)
+
+    const readable = []
+    for (const recipe of recipes) {
+      try {
+        readable.push(readRecipe(recipe, { fromList: true }))
+      } catch (error) {
+        if (error?.code !== 'UNEXPECTED') throw error
+      }
+    }
+    requireResponse(!recipes.length || readable.length > 0)
+    const skipped = recipes.length - readable.length
+    if (skipped && !options.signal?.aborted) onSkipped?.(skipped)
+    return readable
   }
 
   return {

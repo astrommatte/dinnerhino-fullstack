@@ -29,12 +29,12 @@
           :key="item.id"
           :class="{
             completed:
-              recipeStore.isMarkedAsAtHome(item.ingredientName) ||
+              (item.ingredientName && recipeStore.isMarkedAsAtHome(item.ingredientName)) ||
               shoppingListStore.completedItems.includes(item.id),
           }"
           @click="shoppingListStore.toggleItem(item.id)"
         >
-          {{ item.ingredientName }} – <em>{{ item.quantity }}</em>
+          {{ item.ingredientName || 'Ingrediens utan namn' }} – <em>{{ item.quantity }}</em>
         </li>
       </ul>
       <div class="delete-button">

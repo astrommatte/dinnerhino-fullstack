@@ -10,6 +10,9 @@
     />
 
     <!-- Formuläret visas när showCreateForm är true -->
+    <p v-if="showCreateForm && partialNameCheck" role="status">
+      Namnet kan bara kontrolleras mot de recept som gick att läsa.
+    </p>
     <RecipeForm
       v-if="showCreateForm"
       :key="recipeToEdit?.id"
@@ -19,6 +22,10 @@
       @imageDeleted="onImageDeleted"
     />
 
+    <p v-if="skippedMine" role="status">
+      Visar {{ recipes.length }} av {{ recipes.length + skippedMine }} recept.
+      Övriga recept kunde inte läsas.
+    </p>
     <ul class="recipe-list">
       <li v-for="recipe in recipes" :key="recipe.id">
         <span class="recipe-name" @click="showIngredients($event, recipe)">
@@ -76,6 +83,8 @@ const recipeStore = useRecipeStore()
 const confirmationStore = useConfirmationStore()
 const recipes = ref([])
 const allRecipes = ref([])
+const skippedMine = ref(0)
+const partialNameCheck = ref(false)
 const selectedRecipe = ref(null)
 const showCreateForm = ref(false)
 const recipeToEdit = ref(null)
@@ -100,8 +109,16 @@ async function fetchMyRecipes() {
   const requested = revision
   showLoading()
   try {
-    const mine = await recipeService.getMyRecipes({ signal })
-    if (isCurrent() && requested === revision) recipes.value = mine
+    let skipped = 0
+    const mine = await recipeService.getMyRecipes({
+      signal,
+      onSkipped(count) {
+        skipped = count
+      },
+    })
+    if (!isCurrent() || requested !== revision) return
+    recipes.value = mine
+    skippedMine.value = skipped
   } catch (error) {
     if (requested === revision) reportError(error, 'Gick inte att hämta recept')
   } finally {
@@ -114,8 +131,16 @@ async function fetchAllRecipes() {
   const requested = revision
   showLoading()
   try {
-    const all = await recipeService.getAllRecipes({ signal })
-    if (isCurrent() && requested === revision) allRecipes.value = all
+    let partial = false
+    const all = await recipeService.getAllRecipes({
+      signal,
+      onSkipped() {
+        partial = true
+      },
+    })
+    if (!isCurrent() || requested !== revision) return
+    allRecipes.value = all
+    partialNameCheck.value = partial
   } catch (error) {
     if (requested === revision) reportError(error, 'Kunde inte hämta recept för namnkontrollen.')
   } finally {
