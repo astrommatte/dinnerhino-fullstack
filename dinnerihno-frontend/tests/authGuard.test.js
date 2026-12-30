@@ -47,6 +47,7 @@ function setupWithChannel(channel, ...replies) {
       { path: '/', redirect: '/login' },
       route('login', { guestOnly: true }),
       route('admin', { requiresAuth: true, requiresAdmin: true }),
+      route('account-link', { publicLink: true }),
       route('unmarked'),
       ...['recipes', 'mypage', 'myrecipes', 'shoppinglist'].map((name) =>
         route(name, { requiresAuth: true }),
@@ -58,6 +59,16 @@ function setupWithChannel(channel, ...replies) {
   router.afterEach((to, from, failure) => visits.push(failure || to.name))
   return { router, store, api, calls, visits }
 }
+
+test('an email link requires no profile lookup and grants no access to other routes', async () => {
+  const { router, calls } = setup(401)
+  await router.push('/account-link')
+  assert.equal(router.currentRoute.value.name, 'account-link')
+  assert.deepEqual(calls, [])
+  await router.push('/admin')
+  assert.equal(router.currentRoute.value.name, 'login')
+  assert.deepEqual(calls, ['/auth/me'])
+})
 
 test('first navigation checks once and requires authentication by default', async () => {
   for (const path of ['/', '/login', '/login/', '/LOGIN', '/admin', '/mypage', '/unmarked']) {

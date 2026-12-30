@@ -8,6 +8,9 @@ const authPaths = new Set([
   '/auth/login',
   '/auth/logout',
   '/auth/csrf',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/verify-email',
   '/users/create',
 ])
 

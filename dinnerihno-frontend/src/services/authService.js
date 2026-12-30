@@ -7,6 +7,7 @@ const errorCodes = new Set([
   'INVALID_CREDENTIALS',
   'UNAUTHORIZED',
   'REGISTRATION_DISABLED',
+  'EMAIL_LIMITED',
   'USERNAME_TAKEN',
   'INVALID_INPUT',
   'CSRF_INVALID',
@@ -34,6 +35,7 @@ function requestError(error, path) {
     }
     if (url === '/users/create') return authError('REGISTRATION_DISABLED')
   }
+  if (status === 429 && url === '/users/create') return authError('EMAIL_LIMITED')
   if (status === 400) return authError('INVALID_INPUT')
   if (status === 409) return authError('USERNAME_TAKEN')
   if (
@@ -108,7 +110,7 @@ export function createAuthService(client = api, channel) {
       return id
     },
     async register(input) {
-      if (!hasName(input?.firstName) || !hasName(input?.lastName)) {
+      if (!hasName(input?.firstName) || !hasName(input?.lastName) || !hasName(input?.email)) {
         throw authError('INVALID_INPUT')
       }
       const { username, password } = credentials(input)
@@ -116,6 +118,7 @@ export function createAuthService(client = api, channel) {
       const { data: created } = await request('/users/create', {
         firstName: input.firstName.trim(),
         lastName: input.lastName.trim(),
+        email: input.email.trim(),
         username,
         password,
       })

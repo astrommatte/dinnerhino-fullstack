@@ -65,7 +65,7 @@ class AccountAccessMvcTest {
         var request = post("/api/users/create").session(registration)
                 .header("X-CSRF-TOKEN", csrf(registration)).contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"username":"new","password":"registration-password","firstName":"New","lastName":"Member"}
+                        {"username":"new","password":"registration-password","email":"new@example.org","firstName":"New","lastName":"Member"}
                         """);
 
         whileReadingBody(request, status().isOk(), () -> {

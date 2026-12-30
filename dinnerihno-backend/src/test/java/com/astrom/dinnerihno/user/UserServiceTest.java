@@ -464,6 +464,7 @@ class UserServiceTest {
         request.setFirstName("Updated");
         request.setLastName("Profile");
         request.setUsername("renamed");
+        request.setEmail("new@example.org");
         request.setPassword("registration-password");
         return request;
     }

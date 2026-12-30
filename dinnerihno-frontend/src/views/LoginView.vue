@@ -59,6 +59,21 @@
       </FloatLabel>
     </div>
 
+    <div v-if="isRegistering" class="field">
+      <FloatLabel variant="on">
+        <InputText
+          id="email"
+          v-model="email"
+          type="email"
+          autocomplete="email"
+          required
+          maxlength="254"
+          :disabled="submitting"
+        />
+        <label for="email">E-postadress</label>
+      </FloatLabel>
+    </div>
+
     <div class="field">
       <Password
         :key="isRegistering ? 'register' : 'login'"
@@ -78,6 +93,9 @@
       <small v-if="isRegistering" id="password-hint">{{ passwordRequirements }}</small>
     </div>
 
+    <RouterLink v-if="!isRegistering && !submitting" to="/forgot-password">
+      Glömt lösenordet?
+    </RouterLink>
     <div class="login-view-buttons">
       <Button type="submit" :disabled="submitting || passwordInvalid" :loading="submitting">
         {{ isRegistering ? 'Skapa konto' : 'Logga in' }}
@@ -108,6 +126,7 @@ const isRegistering = ref(false)
 const submitting = ref(false)
 const firstName = ref('')
 const lastName = ref('')
+const email = ref('')
 const username = ref('')
 const password = ref('')
 const passwordInvalid = computed(
@@ -118,6 +137,7 @@ const messages = {
   INVALID_CREDENTIALS: 'Inloggningen misslyckades. Kontrollera dina uppgifter.',
   INVALID_INPUT: 'Kontrollera att alla uppgifter är korrekt ifyllda.',
   USERNAME_TAKEN: 'Användarnamnet är redan upptaget.',
+  EMAIL_LIMITED: 'För många verifieringsmejl. Vänta 15 minuter och försök igen.',
   REGISTRATION_DISABLED: 'Registrering är för närvarande avstängd.',
   CSRF_INVALID: 'Säkerhetskontrollen behöver förnyas. Försök igen.',
   UNAUTHORIZED: 'Sessionen har upphört. Försök igen.',
@@ -128,15 +148,18 @@ function toggleMode() {
   isRegistering.value = !isRegistering.value
   firstName.value = ''
   lastName.value = ''
+  email.value = ''
   username.value = ''
   password.value = ''
 }
 
 async function handleSubmit() {
   if (submitting.value || authStore.pendingLoginId) return
-  const missingNames = isRegistering.value && (!firstName.value.trim() || !lastName.value.trim())
+  const missingRegistrationFields =
+    isRegistering.value &&
+    (!firstName.value.trim() || !lastName.value.trim() || !email.value.trim())
   const missingPassword = isRegistering.value ? !password.value.trim() : !password.value
-  if (!username.value.trim() || missingPassword || missingNames) {
+  if (!username.value.trim() || missingPassword || missingRegistrationFields) {
     showErrorToast('Alla fält måste fyllas i!')
     return
   }
@@ -147,11 +170,14 @@ async function handleSubmit() {
       await authService.register({
         firstName: firstName.value,
         lastName: lastName.value,
+        email: email.value,
         username: username.value,
         password: password.value,
       })
       toggleMode()
-      showInfoToast('Kontot är skapat och inväntar godkännande av administratör.')
+      showInfoToast(
+        'Kontot inväntar godkännande av administratör. Bekräfta din e-postadress via mejlet eller på Mina sidor när kontot är aktivt.',
+      )
       return
     }
 

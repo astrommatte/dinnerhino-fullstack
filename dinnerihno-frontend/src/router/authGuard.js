@@ -59,6 +59,9 @@ function createAuthGuard(router, authStore, channel) {
       return overlappingPops
     }
 
+    // En mejllänk får öppnas både med och utan en aktiv session.
+    if (to.meta.publicLink && !to.meta.requiresAuth && !to.meta.requiresAdmin) return true
+
     if (channel?.hasChanged?.()) {
       authStore.invalidateSession()
       if (!to.meta.guestOnly) return { name: 'login', replace: true }
@@ -105,7 +108,7 @@ export function installAuthGuard(router, authStore, api, channel) {
     if (!authStore.isLoggedIn) api.clearSession()
     authStore.invalidateSession()
     const previous = router.currentRoute.value
-    if (previous.meta.guestOnly) return
+    if (previous.meta.guestOnly || previous.meta.publicLink) return
     try {
       const failure = await router.replace({ name: 'login' })
       if (!failure) return

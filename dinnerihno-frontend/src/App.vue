@@ -1,6 +1,12 @@
 <template>
   <Navbar
-    v-if="authStore.isLoggedIn && !authStore.retryPath && route.matched.length && !route.meta.guestOnly"
+    v-if="
+      authStore.isLoggedIn &&
+      !authStore.retryPath &&
+      route.matched.length &&
+      !route.meta.guestOnly &&
+      !route.meta.publicLink
+    "
   />
   <ConfirmDialog :key="`confirm-${authStore.sessionVersion}`" />
   <Toast position="top-center" />
@@ -40,7 +46,8 @@ const starting = computed(() => !route.matched.length && !authStore.retryPath)
 const canShowView = computed(
   () =>
     route.matched.length > 0 &&
-    (route.meta.guestOnly ||
+    (route.meta.publicLink ||
+      route.meta.guestOnly ||
       (authStore.isLoggedIn && (!route.meta.requiresAdmin || authStore.isAdmin))),
 )
 

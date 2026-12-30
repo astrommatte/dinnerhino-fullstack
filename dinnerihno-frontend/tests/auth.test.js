@@ -77,14 +77,14 @@ test('new passwords are measured by code points and UTF-8 bytes, without changin
   const { service, calls } = setup({ status: 200, headers: { 'x-account-id': '42' } })
   for (const password of ['', ' '.repeat(15), 'a'.repeat(14), '🍎'.repeat(14), 'å'.repeat(37),
     'a'.repeat(73), 'a'.repeat(15) + '\ud800']) {
-    await assert.rejects(service.register({ ...member, password }), safeError('INVALID_INPUT'))
+    await assert.rejects(service.register({ ...member, email: 'member@example.org', password }), safeError('INVALID_INPUT'))
   }
   assert.deepEqual(calls, [])
   assert.equal(await service.login({ ...credentials, password: 'legacy' }), member.id)
   assert.equal(calls[0].data.get('password'), 'legacy')
   for (const password of ['a'.repeat(15), '🍎'.repeat(18), 'å'.repeat(36), 'a'.repeat(72)]) {
     const attempt = setup({ status: 200, data: { ...member, active: false } })
-    await attempt.service.register({ ...member, password })
+    await attempt.service.register({ ...member, email: 'member@example.org', password })
     assert.equal(attempt.calls[0].data.password, password)
   }
 })
@@ -96,6 +96,7 @@ test('login sends form credentials and registration only allowed JSON fields', a
     ...credentials,
     firstName: ' Test ',
     lastName: ' Member ',
+    email: ' member@example.org ',
     role: 'ADMIN',
     active: true,
   }
@@ -116,6 +117,7 @@ test('login sends form credentials and registration only allowed JSON fields', a
     data: {
       firstName: 'Test',
       lastName: 'Member',
+      email: 'member@example.org',
       username: member.username,
       password: credentials.password,
     },
@@ -144,7 +146,7 @@ test('registration needs a matching inactive user, even on HTTP 200', async () =
     { ...created, id: null },
   ]) {
     const { service, store } = setup({ status: 200, data })
-    await assert.rejects(service.register({ ...member, ...credentials }), safeError('UNEXPECTED'))
+    await assert.rejects(service.register({ ...member, email: 'member@example.org', ...credentials }), safeError('UNEXPECTED'))
     assert.equal(store.isLoggedIn, false)
   }
 })
@@ -292,11 +294,12 @@ test('service maps authentication and registration errors without Axios data', a
     ['register', failure('/users/create', 403), 'REGISTRATION_DISABLED'],
     ['register', invalidCsrf, 'CSRF_INVALID'],
     ['register', failure('/users/create', 409), 'USERNAME_TAKEN'],
+    ['register', failure('/users/create', 429), 'EMAIL_LIMITED'],
     ['register', failure('/users/create', 400), 'INVALID_INPUT'],
     ['register', { status: 204 }, 'UNEXPECTED'],
     ['me', { status: 201, data: member }, 'UNEXPECTED'],
   ]) {
     const { service } = setup(reply)
-    await assert.rejects(service[action]({ ...member, ...credentials }), safeError(code))
+    await assert.rejects(service[action]({ ...member, email: 'member@example.org', ...credentials }), safeError(code))
   }
 })

@@ -54,12 +54,14 @@ public class UserService {
         user.setFirstName(dto.getFirstName());
         user.setLastName(dto.getLastName());
         user.setUsername(validatedUsername);
+        String email = AccountLink.address(dto.getEmail());
         user.setPassword(encodeNewPassword(dto.getPassword()));
         user.setActive(false);
         user.setRole(UserRole.USER);
 
+        AccountLink link = AccountLink.verification(user, email);
         User saved = userRepository.save(user);
-
+        events.publishEvent(link);
         return dtoMapper.toUserDto(saved);
     }
 
@@ -119,6 +121,9 @@ public class UserService {
     }
 
     private User saveChanges(User user, boolean revokeSessions) {
+        if (revokeSessions) {
+            user.clearAccountLinks();
+        }
         User saved = userRepository.save(user);
         if (revokeSessions) {
             sessionService.revokeAfterCommit(user.getId());

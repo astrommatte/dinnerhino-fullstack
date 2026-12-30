@@ -35,7 +35,8 @@ public final class AccountAccess {
         return withWriteLock(operation);
     }
 
-    private <T> T withWriteLock(Supplier<T> operation) {
+    // Används även för kontolänkar där engångskoden ger behörighet utan inloggning.
+    public <T> T withWriteLock(Supplier<T> operation) {
         Lock lock = access.writeLock();
         lock.lock();
         try {

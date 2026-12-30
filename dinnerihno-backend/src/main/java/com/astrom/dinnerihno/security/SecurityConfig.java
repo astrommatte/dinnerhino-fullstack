@@ -51,6 +51,8 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/users/create").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/forgot-password",
+                                "/api/auth/reset-password", "/api/auth/verify-email").permitAll()
                         .anyRequest().authenticated())
                 .formLogin(login -> login
                         .loginPage("/login")
