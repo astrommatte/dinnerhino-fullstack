@@ -528,7 +528,7 @@ class AuthControllerTest {
     private MockHttpServletRequestBuilder registration() {
         return post("/api/users/create").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"username":"new-member","password":"registration-password","email":"new@example.org",
+                        {"username":"new-member","password":"Registration-password","email":"new@example.org",
                          "firstName":"New","lastName":"Member"}
                         """);
     }

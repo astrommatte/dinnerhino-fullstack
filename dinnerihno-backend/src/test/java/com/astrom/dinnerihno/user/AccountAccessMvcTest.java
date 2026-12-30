@@ -65,7 +65,7 @@ class AccountAccessMvcTest {
         var request = post("/api/users/create").session(registration)
                 .header("X-CSRF-TOKEN", csrf(registration)).contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"username":"new","password":"registration-password","email":"new@example.org","firstName":"New","lastName":"Member"}
+                        {"username":"new","password":"Registration-password","email":"new@example.org","firstName":"New","lastName":"Member"}
                         """);
 
         whileReadingBody(request, status().isOk(), () -> {
@@ -100,7 +100,7 @@ class AccountAccessMvcTest {
                 mvc.perform(put("/api/users/42/password").session(adminSession)
                                 .header("X-CSRF-TOKEN", csrf(adminSession)).contentType(MediaType.APPLICATION_JSON)
                                 .content("""
-                                        {"newPassword":"new-test-password"}
+                                        {"newPassword":"New-test-password"}
                                         """))
                         .andExpect(status().isNoContent()));
 

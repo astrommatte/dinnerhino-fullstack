@@ -22,6 +22,7 @@ import static org.mockito.Mockito.*;
 
 class AccountEmailServiceTest {
     private static final String PASSWORD = "test-password-123";
+    private static final String NEW_PASSWORD = "Åbcdefghi!";
     private final UserRepository users = mock(UserRepository.class);
     private final SessionService sessions = mock(SessionService.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
@@ -59,12 +60,12 @@ class AccountEmailServiceTest {
         assertEquals(AccountLink.hash(link.token()), user.getVerificationHash());
         assertFalse(link.toString().contains(link.token()));
         when(users.findByVerificationHash(user.getVerificationHash())).thenReturn(Optional.of(user));
-        service.verify(link.token(), PASSWORD);
+        service.verify(link.token(), NEW_PASSWORD);
         assertEquals(link.address(), user.getEmail());
         assertNull(user.getPendingEmail());
         assertNull(user.getVerificationHash());
         assertFalse(user.isActive());
-        assertThrows(ResponseStatusException.class, () -> service.verify(link.token(), PASSWORD));
+        assertThrows(ResponseStatusException.class, () -> service.verify(link.token(), NEW_PASSWORD));
     }
 
     @Test
@@ -92,11 +93,11 @@ class AccountEmailServiceTest {
         AccountLink verification = AccountLink.verification(member, "new@example.org");
         when(users.findByVerificationHash(member.getVerificationHash())).thenReturn(Optional.of(member));
         when(users.findByResetHashAndActiveTrue(member.getResetHash())).thenReturn(Optional.of(member));
-        assertThrows(ResponseStatusException.class, () -> service.reset(verification.token(), PASSWORD));
+        assertThrows(ResponseStatusException.class, () -> service.reset(verification.token(), NEW_PASSWORD));
         assertThrows(ResponseStatusException.class, () -> service.verify(reset.token(), PASSWORD));
         member.setResetExpiresAt(Instant.EPOCH);
         member.setVerificationExpiresAt(Instant.EPOCH);
-        assertThrows(ResponseStatusException.class, () -> service.reset(reset.token(), PASSWORD));
+        assertThrows(ResponseStatusException.class, () -> service.reset(reset.token(), NEW_PASSWORD));
         assertThrows(ResponseStatusException.class, () -> service.verify(verification.token(), PASSWORD));
         verify(users, never()).save(any());
         verifyNoInteractions(events, sessions);
@@ -116,14 +117,19 @@ class AccountEmailServiceTest {
         assertFalse(member.getResetExpiresAt().isAfter(Instant.now().plusSeconds(900)));
         when(users.findByResetHashAndActiveTrue(member.getResetHash())).thenReturn(Optional.of(member));
         AccountLink.verification(member, "pending@example.org");
-        assertThrows(ResponseStatusException.class, () -> service.reset(link.token(), "short"));
+        for (String invalid : new String[]{"short", "abcdefghi!", "Abcdefghij"}) {
+            assertThrows(ResponseStatusException.class, () -> service.reset(link.token(), invalid));
+            assertEquals(AccountLink.hash(link.token()), member.getResetHash());
+            assertTrue(encoder.matches(PASSWORD, member.getPassword()));
+        }
+        verify(users, never()).save(any());
         verifyNoInteractions(sessions);
-        service.reset(link.token(), "my new test password");
-        assertTrue(encoder.matches("my new test password", member.getPassword()));
+        service.reset(link.token(), NEW_PASSWORD);
+        assertTrue(encoder.matches(NEW_PASSWORD, member.getPassword()));
         assertNull(member.getVerificationHash());
         assertNull(member.getResetHash());
         assertNull(member.getResetExpiresAt());
-        assertThrows(ResponseStatusException.class, () -> service.reset(link.token(), PASSWORD));
+        assertThrows(ResponseStatusException.class, () -> service.reset(link.token(), NEW_PASSWORD));
         verify(sessions).revokeAfterCommit(42L);
         verify(events).publishEvent(new AccountEmailService.PasswordReset(member.getEmail()));
     }
@@ -132,7 +138,7 @@ class AccountEmailServiceTest {
     void passwordChangesOutsideRecoveryAlsoInvalidateLinks() {
         AccountLink.reset(member);
         AccountLink.verification(member, "pending@example.org");
-        accounts.changePassword(42L, "a different password");
+        accounts.changePassword(42L, NEW_PASSWORD);
         assertNull(member.getResetHash());
         assertNull(member.getVerificationHash());
     }
@@ -152,7 +158,7 @@ class AccountEmailServiceTest {
     private CreateUserDTO registration(String email) {
         CreateUserDTO dto = new CreateUserDTO();
         dto.setUsername("account");
-        dto.setPassword(PASSWORD);
+        dto.setPassword(NEW_PASSWORD);
         dto.setEmail(email);
         return dto;
     }

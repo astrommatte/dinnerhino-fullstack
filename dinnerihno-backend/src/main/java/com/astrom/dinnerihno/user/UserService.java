@@ -20,10 +20,14 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class UserService {
+    private static final Pattern UPPERCASE_LETTER = Pattern.compile("\\p{Lu}");
+    private static final Pattern SPECIAL_CHARACTER = Pattern.compile("[\\p{P}\\p{S}]");
+
     private final UserRepository userRepository;
     private final DtoMapper dtoMapper;
     private final SessionService sessionService;
@@ -38,8 +42,9 @@ public class UserService {
     private String encodeNewPassword(String password) {
         // BCrypt begränsar indatan i byte. Bevara blanksteg och avvisa i stället för att kapa.
         if (password == null || password.length() > 72
-                || password.codePointCount(0, password.length()) < 15
-                || blankPassword(password)
+                || password.codePointCount(0, password.length()) < 10
+                || !UPPERCASE_LETTER.matcher(password).find()
+                || !SPECIAL_CHARACTER.matcher(password).find()
                 || !StandardCharsets.UTF_8.newEncoder().canEncode(password)
                 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid password");

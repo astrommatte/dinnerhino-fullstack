@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createApi } from '../src/services/api.js'
 import { createAuthService } from '../src/services/authService.js'
-import { isValidNewPassword } from '../src/services/passwordPolicy.js'
+import { isValidNewPassword, passwordHint } from '../src/services/passwordPolicy.js'
 import {
   createAccountEmail,
   captureAccountLink,
@@ -12,7 +12,7 @@ import {
 import { view } from './helpers/view.js'
 
 const token = 'a'.repeat(43)
-const password = 'an isolated test password'
+const password = 'Åbcdefghi!'
 
 test('email link fragments are removed before routing and consumed only once', () => {
   for (const purpose of ['reset', 'verify', 'other']) {
@@ -51,13 +51,13 @@ test('anonymous writes include CSRF and only profile calls require a checked ses
   await service.complete({ purpose: 'verify', token }, 'legacy')
   await service.complete({ purpose: 'reset', token }, password)
   assert.deepEqual(checks, [])
-  await service.change(' next@example.org ', password)
+  await service.change(' next@example.org ', 'legacy')
   assert.deepEqual(checks, ['start', 'csrf', 'written'])
   assert.deepEqual(calls, [
     ['/auth/forgot-password', { email: 'member@example.org' }],
     ['/auth/verify-email', { token, password: 'legacy' }],
     ['/auth/reset-password', { token, password }],
-    ['/users/my-page/email', { email: 'next@example.org', password }],
+    ['/users/my-page/email', { email: 'next@example.org', password: 'legacy' }],
   ])
 })
 
@@ -78,7 +78,9 @@ test('missing email, weak passwords and malformed links never reach the API', as
     }),
     { code: 'INVALID_INPUT' },
   )
-  await assert.rejects(service.complete({ purpose: 'reset', token }, 'short'), { code: 'INVALID' })
+  for (const invalid of ['short', 'abcdefghi!', 'Abcdefghij']) {
+    await assert.rejects(service.complete({ purpose: 'reset', token }, invalid), { code: 'INVALID' })
+  }
   await assert.rejects(service.complete({ purpose: 'verify', token: 'bad' }, password), {
     code: 'INVALID',
   })
@@ -103,7 +105,7 @@ test('reset requires matching passwords and clears both fields after one submiss
   let calls = 0
   const { state } = view(
     'views/AccountLinkView.vue',
-    'password, confirmation, submit, error, message',
+    'password, passwordInvalid, confirmation, submit, error, message',
     {
       route: { name: 'account-link' },
       takeAccountLink: () => ({ token, purpose: 'reset' }),
@@ -115,7 +117,20 @@ test('reset requires matching passwords and clears both fields after one submiss
       isValidNewPassword,
     },
   )
+  for (const [invalid, hint] of [
+    ['abcdefghi!', 'Minst 10 tecken, en stor bokstav och ett specialtecken.'],
+    ['A!a' + 'å'.repeat(35), 'Lösenordet är för långt. Välj ett kortare lösenord.'],
+  ]) {
+    state.password = invalid
+    state.confirmation = invalid
+    assert.equal(state.passwordInvalid, true)
+    assert.equal(passwordHint(state.password), hint)
+    await state.submit()
+    assert.equal(state.error, '')
+    assert.equal(calls, 0)
+  }
   state.password = password
+  assert.equal(state.passwordInvalid, false)
   await state.submit()
   assert.match(state.error, /stämmer inte/)
   assert.equal(calls, 0)

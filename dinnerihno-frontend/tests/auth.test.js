@@ -15,7 +15,7 @@ const member = {
   role: 'USER',
   active: true,
 }
-const credentials = { username: ' test+member ', password: ' private-test-value &+= ' }
+const credentials = { username: ' test+member ', password: ' private-test-value A&+= ' }
 const profile = { status: 200, data: member }
 
 function deferred() {
@@ -75,14 +75,35 @@ function setup(...replies) {
 
 test('new passwords are measured by code points and UTF-8 bytes, without changing login', async () => {
   const { service, calls } = setup({ status: 200, headers: { 'x-account-id': '42' } })
-  for (const password of ['', ' '.repeat(15), 'a'.repeat(14), '🍎'.repeat(14), 'å'.repeat(37),
-    'a'.repeat(73), 'a'.repeat(15) + '\ud800']) {
-    await assert.rejects(service.register({ ...member, email: 'member@example.org', password }), safeError('INVALID_INPUT'))
+  for (const password of [
+    '',
+    ' '.repeat(15),
+    'Abcdefgh!',
+    'Abcdefgh🍎',
+    'abcdefghi!',
+    'Abcdefghi1',
+    'Abcdefghi ',
+    'Abcdefghi\u0301',
+    'A!' + 'a'.repeat(71),
+    'A!a' + 'å'.repeat(35),
+    'Abcdefghi!\ud800',
+  ]) {
+    await assert.rejects(
+      service.register({ ...member, email: 'member@example.org', password }),
+      safeError('INVALID_INPUT'),
+    )
   }
   assert.deepEqual(calls, [])
   assert.equal(await service.login({ ...credentials, password: 'legacy' }), member.id)
   assert.equal(calls[0].data.get('password'), 'legacy')
-  for (const password of ['a'.repeat(15), '🍎'.repeat(18), 'å'.repeat(36), 'a'.repeat(72)]) {
+  for (const password of [
+    'Åbcdefghi!',
+    'Abcdefghi🍎',
+    'ABCDEFGHI!',
+    'A!' + 'a'.repeat(70),
+    'A!' + 'å'.repeat(35),
+    'Abcd' + '🍎'.repeat(17),
+  ]) {
     const attempt = setup({ status: 200, data: { ...member, active: false } })
     await attempt.service.register({ ...member, email: 'member@example.org', password })
     assert.equal(attempt.calls[0].data.password, password)

@@ -56,7 +56,7 @@ test('only registration applies the new password requirements on the login scree
   state.toggleMode()
   state.password = 'legacy'
   assert.equal(state.passwordInvalid, true)
-  state.password = 'å'.repeat(36)
+  state.password = 'Åbcdefghi!'
   assert.equal(state.passwordInvalid, false)
 })
 
@@ -67,10 +67,12 @@ test('an admin cannot submit a weak password and can still leave it unchanged', 
     defineProps: () => ({ modelValue: true, userData: member }),
     defineEmits: () => (...args) => events.push(args),
   })
-  state.user.password = 'too short'
-  state.save()
-  assert.equal(state.passwordInvalid, true)
-  assert.deepEqual(events, [])
+  for (const invalid of ['too short', 'Abcdefghij', 'abcdefghi!']) {
+    state.user.password = invalid
+    state.save()
+    assert.equal(state.passwordInvalid, true)
+    assert.deepEqual(events, [])
+  }
   state.user.password = ''
   state.save()
   assert.equal(events[0][0], 'save')

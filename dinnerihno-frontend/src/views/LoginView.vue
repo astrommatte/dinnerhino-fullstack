@@ -90,7 +90,9 @@
           'aria-describedby': isRegistering ? 'password-hint' : undefined,
         }"
       />
-      <small v-if="isRegistering" id="password-hint">{{ passwordRequirements }}</small>
+      <small v-if="isRegistering" id="password-hint" aria-live="polite">
+        {{ passwordHint(password) }}
+      </small>
     </div>
 
     <RouterLink v-if="!isRegistering && !submitting" to="/forgot-password">
@@ -115,7 +117,7 @@ import Password from 'primevue/password'
 import Button from 'primevue/button'
 import { FloatLabel } from 'primevue'
 import authService from '@/services/authService.js'
-import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
+import { isValidNewPassword, passwordHint } from '@/services/passwordPolicy.js'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { useToaster } from '@/stores/useToastStore'
 

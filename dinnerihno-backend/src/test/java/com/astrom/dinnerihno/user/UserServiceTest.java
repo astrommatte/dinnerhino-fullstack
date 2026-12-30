@@ -64,7 +64,7 @@ class UserServiceTest {
         existingUser(UserRole.USER, true);
         CreateUserDTO request = profileUpdate();
         request.setUsername(" \tMixed  Case\t ");
-        request.setPassword(" test-password ");
+        request.setPassword(" Test-password ");
         when(users.save(any(User.class))).then(returnsFirstArg());
 
         UserDTO result = submit(action, request);
@@ -73,7 +73,7 @@ class UserServiceTest {
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
         verify(users).save(saved.capture());
         assertEquals("Mixed  Case", saved.getValue().getUsername());
-        assertTrue(new BCryptPasswordEncoder().matches(" test-password ", saved.getValue().getPassword()));
+        assertTrue(new BCryptPasswordEncoder().matches(" Test-password ", saved.getValue().getPassword()));
         if (action == ProfileAction.REGISTER) {
             verifyNoInteractions(sessions);
         } else {
@@ -158,10 +158,10 @@ class UserServiceTest {
     void dedicatedPasswordChangeRevokesSessions() {
         User member = existingUser(UserRole.USER, true);
 
-        service.changePassword(USER_ID, "new-test-password");
+        service.changePassword(USER_ID, "New-test-password");
 
         verify(users).save(member);
-        assertTrue(new BCryptPasswordEncoder().matches("new-test-password", member.getPassword()));
+        assertTrue(new BCryptPasswordEncoder().matches("New-test-password", member.getPassword()));
         verifySingleRevocation();
     }
 
@@ -329,8 +329,9 @@ class UserServiceTest {
     }
 
     private static Stream<String> invalidPasswords() {
-        return Stream.of(null, "", " ".repeat(20), "\u00A0".repeat(15), "a".repeat(14),
-                "🍎".repeat(14), "a".repeat(73), "å".repeat(37), "a".repeat(15) + '\ud800');
+        return Stream.of(null, "", " ".repeat(20), "\u00A0".repeat(15),
+                "Abcdefgh!", "Abcdefgh🍎", "abcdefghi!", "Abcdefghi1", "Abcdefghi ", "Abcdefghi\u0301",
+                "A!" + "a".repeat(71), "A!a" + "å".repeat(35), "Abcdefghi!" + '\ud800');
     }
 
     @ParameterizedTest
@@ -344,7 +345,8 @@ class UserServiceTest {
     }
 
     private static Stream<String> validPasswords() {
-        return Stream.of("a".repeat(15), "å".repeat(36), "🍎".repeat(18), "a".repeat(72));
+        return Stream.of("Åbcdefghi!", "Abcdefghi🍎", "ABCDEFGHI!",
+                "A!" + "a".repeat(70), "A!" + "å".repeat(35), "Abcd" + "🍎".repeat(17));
     }
 
     @Test
@@ -400,7 +402,7 @@ class UserServiceTest {
         User member = existingUser(UserRole.USER, true);
         when(users.save(member)).thenThrow(new IllegalStateException("save failed"));
 
-        assertThrows(IllegalStateException.class, () -> service.changePassword(USER_ID, "new-test-password"));
+        assertThrows(IllegalStateException.class, () -> service.changePassword(USER_ID, "New-test-password"));
 
         verify(users).save(member);
         verifyNoInteractions(sessions);
@@ -465,7 +467,7 @@ class UserServiceTest {
         request.setLastName("Profile");
         request.setUsername("renamed");
         request.setEmail("new@example.org");
-        request.setPassword("registration-password");
+        request.setPassword("Registration-password");
         return request;
     }
 

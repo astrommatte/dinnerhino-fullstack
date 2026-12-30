@@ -32,10 +32,12 @@
           type="password"
           required
           :autocomplete="resetting ? 'new-password' : 'current-password'"
+          :aria-describedby="resetting ? 'password-hint' : undefined"
+          :invalid="passwordInvalid"
           :disabled="busy"
         />
         <template v-if="resetting">
-          <small>{{ passwordRequirements }}</small>
+          <small id="password-hint" aria-live="polite">{{ passwordHint(password) }}</small>
           <label for="confirm-password">Bekräfta nytt lösenord</label>
           <InputText
             id="confirm-password"
@@ -48,17 +50,17 @@
         </template>
       </template>
       <p v-if="error" role="alert">{{ error }}</p>
-      <Button type="submit" :label="button" :disabled="busy" :loading="busy" />
+      <Button type="submit" :label="button" :disabled="busy || passwordInvalid" :loading="busy" />
     </form>
     <a href="/login">Till inloggningen</a>
   </section>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import accountEmail, { emailError, takeAccountLink } from '@/services/accountEmail.js'
-import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
+import { isValidNewPassword, passwordHint } from '@/services/passwordPolicy.js'
 
 const requesting = useRoute().name === 'forgot'
 let link = requesting ? null : takeAccountLink()
@@ -77,6 +79,9 @@ const button = requesting
     : 'Bekräfta adress'
 const email = ref('')
 const password = ref('')
+const passwordInvalid = computed(
+  () => resetting && Boolean(password.value) && !isValidNewPassword(password.value),
+)
 const confirmation = ref('')
 const busy = ref(false)
 const message = ref('')
@@ -85,10 +90,7 @@ const error = ref('')
 async function submit() {
   if (busy.value || message.value || (!requesting && !link)) return
   error.value = ''
-  if (resetting && !isValidNewPassword(password.value)) {
-    error.value = passwordRequirements
-    return
-  }
+  if (resetting && (!password.value || passwordInvalid.value)) return
   if (resetting && password.value !== confirmation.value) {
     error.value = 'Lösenorden stämmer inte överens.'
     return

@@ -26,13 +26,13 @@
         inputId="password"
         v-model="user.password"
         toggleMask
-        placeholder="Nytt lösenord"
+        placeholder="Nytt lösenord (valfritt)"
         :feedback="false"
         :invalid="passwordInvalid"
         :inputProps="{ autocomplete: 'new-password', 'aria-describedby': 'password-hint' }"
       />
-      <small id="password-hint">
-        Lämna tomt för att behålla nuvarande lösenord. {{ passwordRequirements }}
+      <small id="password-hint" aria-live="polite">
+        {{ passwordHint(user.password?.trim() ? user.password : '') }}
       </small>
     </div>
 
@@ -55,7 +55,7 @@ import Password from 'primevue/password'
 import Button from 'primevue/button'
 import { FloatLabel } from 'primevue'
 import userService from '@/services/userService.js'
-import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
+import { isValidNewPassword, passwordHint } from '@/services/passwordPolicy.js'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { useSessionScope } from '@/stores/useSessionScope.js'
 import { useToaster } from '@/stores/useToastStore'

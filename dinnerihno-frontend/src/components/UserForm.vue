@@ -18,13 +18,13 @@
         inputId="password"
         v-model="user.password"
         toggleMask
-        placeholder="Nytt lösenord"
+        placeholder="Nytt lösenord (valfritt)"
         :feedback="false"
         :invalid="passwordInvalid"
         :inputProps="{ autocomplete: 'new-password', 'aria-describedby': 'password-hint' }"
       />
-      <small id="password-hint">
-        Lämna tomt för att behålla nuvarande lösenord. {{ passwordRequirements }}
+      <small id="password-hint" aria-live="polite">
+        {{ passwordHint(user.password?.trim() ? user.password : '') }}
       </small>
 
       <div v-if="user.role !== 'ADMIN'" class="field-checkbox">
@@ -47,7 +47,7 @@ import InputText from 'primevue/inputtext'
 import Password from 'primevue/password'
 import { ToggleSwitch } from 'primevue'
 import Button from 'primevue/button'
-import { isValidNewPassword, passwordRequirements } from '@/services/passwordPolicy.js'
+import { isValidNewPassword, passwordHint } from '@/services/passwordPolicy.js'
 
 const props = defineProps({
   modelValue: Boolean,

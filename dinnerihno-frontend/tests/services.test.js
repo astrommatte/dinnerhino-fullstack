@@ -7,7 +7,7 @@ import { createRecipeService } from '../src/services/recipeService.js'
 import { createImageService } from '../src/services/imageService.js'
 import { createShoppingListService } from '../src/services/shoppingListService.js'
 
-const password = ' private-test-value '
+const password = ' private-test-value A! '
 const profile = { firstName: 'Test', lastName: 'Member', username: 'test-member' }
 const user = { id: 7, ...profile, role: 'USER', active: true }
 const inactive = { ...user, active: false }
@@ -82,7 +82,14 @@ function safeError(code) {
 
 test('profile and admin edits reject weak or oversized passwords before CSRF', async () => {
   const { calls, users } = setup()
-  for (const password of ['a'.repeat(14), '🍎'.repeat(14), 'å'.repeat(37), 'a'.repeat(73)]) {
+  for (const password of [
+    'Abcdefgh!',
+    'Abcdefgh🍎',
+    'abcdefghi!',
+    'Abcdefghi1',
+    'A!a' + 'å'.repeat(35),
+    'A!' + 'a'.repeat(71),
+  ]) {
     const input = { ...profile, password }
     await assert.rejects(users.updateProfile(user.id, input), safeError('INVALID_INPUT'))
     await assert.rejects(users.updateUser(user.id, input), safeError('INVALID_INPUT'))

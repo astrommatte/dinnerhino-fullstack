@@ -1,17 +1,26 @@
-const minCharacters = 15
+const minCharacters = 10
 const maxBytes = 72
 
 export const passwordRequirements =
-  `Minst ${minCharacters} tecken och högst ${maxBytes} byte i UTF-8. Enbart blanksteg räcker inte.`
+  `Minst ${minCharacters} tecken, en stor bokstav och ett specialtecken.`
+
+function isTooLong(password) {
+  return password.length > maxBytes || new TextEncoder().encode(password).byteLength > maxBytes
+}
+
+export function passwordHint(password) {
+  return typeof password === 'string' && isTooLong(password)
+    ? 'Lösenordet är för långt. Välj ett kortare lösenord.'
+    : passwordRequirements
+}
 
 export function isValidNewPassword(password) {
-  // Avvisa ensamma surrogat innan TextEncoder ersätter dem med ett annat tecken.
   return (
     typeof password === 'string' &&
-    password.length <= maxBytes &&
-    password.trim().length > 0 &&
+    !isTooLong(password) &&
     !/[\uD800-\uDFFF]/u.test(password) &&
     [...password].length >= minCharacters &&
-    new TextEncoder().encode(password).byteLength <= maxBytes
+    /\p{Lu}/u.test(password) &&
+    /[\p{P}\p{S}]/u.test(password)
   )
 }
